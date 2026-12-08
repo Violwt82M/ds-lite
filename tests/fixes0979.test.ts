@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import type { Nodes, Parent } from 'mdast'
 import {
@@ -93,6 +93,34 @@ describe('0.9.79 用户反馈一二档集中修复验证', () => {
     const codeBlocks = collectNodes(ast, 'code').map(textOf)
     assert.equal(codeBlocks.length, 1)
     assert.ok(codeBlocks[0].includes('**“原样星号”**'))
+
+    // 边界：空格分隔的星号不误转、连续三星号不误拆
+    const edgeAst = toMdAst('a ** b ** c 与 ***粗斜体***', { sources: undefined, disableLink: false })
+    assert.equal(collectNodes(edgeAst, 'strong').map(textOf).includes(' b '), false)
+  })
+
+  it('iOS 15 兼容性守卫：src/ 全量源码禁止使用正则后行断言 (?<= / (?<!', () => {
+    const walk = (dir: string, files: string[] = []): string[] => {
+      for (const name of readdirSync(dir)) {
+        const full = join(dir, name)
+        const st = statSync(full)
+        if (st.isDirectory()) {
+          walk(full, files)
+        } else if (full.endsWith('.ts') || full.endsWith('.tsx')) {
+          files.push(full)
+        }
+      }
+      return files
+    }
+    const srcDir = resolve(process.cwd(), 'src')
+    const offenders: string[] = []
+    for (const file of walk(srcDir)) {
+      const content = readFileSync(file, 'utf8')
+      if (/\(\?<[=!]/.test(content)) {
+        offenders.push(file)
+      }
+    }
+    assert.deepEqual(offenders, [], `检测到不兼容 iOS 15 的正则后行断言: ${offenders.join(', ')}`)
   })
 
   it('macOS 拼音 IME 回车确认候选词（isComposing / keyCode 229 / compositionend 窗口）准确拦截', () => {

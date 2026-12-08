@@ -206,20 +206,79 @@ const groupInlineHtml = (node: Nodes): void => {
  * 统一归一为标准 strong 节点），既彻底规避错位配对，又不留任何零宽脏字符。
  */
 const PUNCT_OR_SYMBOL = /[\p{P}\p{S}]/u
-const CJK_STRONG_SEGMENT_RE = /(?<!\*)\*\*(?![*\s])((?:(?!\*\*)[^\n])+?)(?<![*\s])\*\*(?!\*)/g
+const WHITESPACE_CHAR = /\s/
 
+/**
+ * 线性扫描替换单个普通文本段中「首尾紧贴标点/符号的成对 **...**」：
+ * - 不用正则负向后行断言，100% 兼容 iOS 15 / 旧版 Safari 与所有 WebView；
+ * - 严格 O(n) 扫描，超长单行文本无正则回溯卡顿风险。
+ */
 const rewritePlainTextStrong = (segment: string): string => {
   if (!segment.includes('**')) {
     return segment
   }
-  return segment.replace(CJK_STRONG_SEGMENT_RE, (full, inner: string) => {
+  let out = ''
+  let cursor = 0
+  const len = segment.length
+  while (cursor < len) {
+    const open = segment.indexOf('**', cursor)
+    if (open === -1) {
+      out += segment.slice(cursor)
+      break
+    }
+    const beforeOpen = open > 0 ? segment[open - 1] : ''
+    const afterOpen = open + 2 < len ? segment[open + 2] : ''
+    // 跳过连续 3 个以上星号（如 ***粗斜体***）或开标记后紧跟空白
+    if (beforeOpen === '*' || afterOpen === '*' || !afterOpen || WHITESPACE_CHAR.test(afterOpen)) {
+      let skip = open + 2
+      while (skip < len && segment[skip] === '*') {
+        skip += 1
+      }
+      out += segment.slice(cursor, skip)
+      cursor = skip
+      continue
+    }
+    // 寻找对应的闭合 **（同样不能是 *** 且闭标记前不能是空白）
+    let searchFrom = open + 2
+    let close = -1
+    while (searchFrom < len) {
+      const candidate = segment.indexOf('**', searchFrom)
+      if (candidate === -1) {
+        break
+      }
+      const beforeClose = segment[candidate - 1]
+      const afterClose = candidate + 2 < len ? segment[candidate + 2] : ''
+      if (beforeClose === '*' || afterClose === '*') {
+        let skip = candidate + 2
+        while (skip < len && segment[skip] === '*') {
+          skip += 1
+        }
+        searchFrom = skip
+        continue
+      }
+      if (!WHITESPACE_CHAR.test(beforeClose)) {
+        close = candidate
+        break
+      }
+      searchFrom = candidate + 2
+    }
+    if (close === -1) {
+      out += segment.slice(cursor, open + 2)
+      cursor = open + 2
+      continue
+    }
+    const inner = segment.slice(open + 2, close)
     const first = inner[0] ?? ''
     const last = inner[inner.length - 1] ?? ''
-    if (!PUNCT_OR_SYMBOL.test(first) && !PUNCT_OR_SYMBOL.test(last)) {
-      return full
+    out += segment.slice(cursor, open)
+    if (PUNCT_OR_SYMBOL.test(first) || PUNCT_OR_SYMBOL.test(last)) {
+      out += `<strong>${inner}</strong>`
+    } else {
+      out += segment.slice(open, close + 2)
     }
-    return `<strong>${inner}</strong>`
-  })
+    cursor = close + 2
+  }
+  return out
 }
 
 const preprocessInlineLine = (line: string): string => {

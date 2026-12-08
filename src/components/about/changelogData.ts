@@ -3,6 +3,12 @@ export type ChangelogEntry = { version: string; items: string[] }
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.9.81',
+    items: [
+      '紧急修复 iOS 15（Safari / 夸克等 WebKit < 16.4 内核）打开页面报 `SyntaxError: Invalid regular expression: invalid group specifier name` 白屏的问题：将中文标点 `**加粗**` 预处理改为零后行断言的线性扫描，并新增自动化测试守卫防止再次引入不兼容正则语法',
+    ],
+  },
+  {
     version: '0.9.80',
     items: [
       '大幅优化整体流畅度，解决“越用越卡、开新会话也卡”：全文搜索索引改为按需加载并在闲置 3 分钟后自动释放堆内存（开机与新会话发消息不再把整库正文常驻内存）；启动旧库对账改用一次目录读取替代数百次串行查文件并记录完成标记；侧边栏修复重渲染击穿并改为分批挂载；保留核心气泡/顶栏/输入框毛玻璃的同时移除小胶囊与字数条多余实时模糊层、首屏消息窗口收窄至 20 条，显著降低实时渲染负担',
