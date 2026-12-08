@@ -34,7 +34,6 @@ import { resolveSessionPersona, usePersonaScope } from '../services/persona/scop
 import { usePersona } from '../services/persona/store.js'
 import { setupAppearance } from '../services/appearance.js'
 import { initSharedArchive, useSharedArchive } from '../services/chat/history/sharedArchive.js'
-import { warmSearchIndex } from '../services/chat/searchIndex.js'
 import { requestPersistentStorage } from '../services/storage.js'
 import { Button } from '../components/base/Button.js'
 import { SaveErrorBanner } from './SaveErrorBanner.js'
@@ -140,28 +139,6 @@ export const App = () => {
     // 首次打开先让用户看完免责声明，确认后再引导填 API Key，避免两个弹窗叠在一起
     if (useDisclaimer.getState().accepted) {
       ensureApiKey()
-    }
-  }, [])
-
-  // 会话列表就绪后，空闲时补齐正文搜索索引（新装/刚导入的库在这里一次建好，
-  // 之后搜索只扫内存，不会出现「点开搜索先卡两秒」）
-  useEffect(() => {
-    let cancelled = false
-    const run = () => {
-      if (!cancelled) {
-        void warmSearchIndex()
-      }
-    }
-    const timer = window.setTimeout(() => {
-      if (typeof window.requestIdleCallback === 'function') {
-        window.requestIdleCallback(run, { timeout: 3000 })
-      } else {
-        run()
-      }
-    }, 800)
-    return () => {
-      cancelled = true
-      window.clearTimeout(timer)
     }
   }, [])
 

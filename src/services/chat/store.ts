@@ -19,7 +19,13 @@ import {
 import { useSettings, requestTemperature, shouldAutoReadAloud, type ReplyLength } from '../settings.js'
 import { showToast } from '../../components/base/toastState.js'
 import { classifyStorageWriteFailure } from '../storage.js'
-import { appendBranch, getVisibleMessages, normalizeSession, selectVersion } from './branches.js'
+import {
+  appendBranch,
+  getVisibleMessages,
+  normalizeSession,
+  revealMessageBranch,
+  selectVersion,
+} from './branches.js'
 import * as db from './db.js'
 import { flushSearchIndex, scheduleSessionIndex } from './searchIndex.js'
 import {
@@ -1256,6 +1262,18 @@ export const selectMessageVersion = (sessionId: string, messageId: string) => {
     return
   }
   updateSession(sessionId, (session) => selectVersion(session, messageId))
+  persist(sessionId)
+}
+
+/** 搜索命中非当前分支的历史版本时，沿祖先链切到该版本使其可见并滚动定位。 */
+export const revealSessionMessage = (sessionId: string, messageId: string) => {
+  if (get().importingHistory || deletingSessions.has(sessionId)) {
+    return
+  }
+  if (getStreamController(sessionId)) {
+    return
+  }
+  updateSession(sessionId, (session) => revealMessageBranch(session, messageId))
   persist(sessionId)
 }
 

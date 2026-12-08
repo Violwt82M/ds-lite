@@ -54,7 +54,7 @@ export function toMdAst(
 ): Root {
   // 最后一道显示兜底：流式/加载路径漏过来的 DSML 与特殊 token 不进 markdown
   // （思考、模板提示等所有走 markdown 渲染的文本都经过这里）
-  const source = stripSpecialTokens(input)
+  const source = preprocessCjkStrong(stripSpecialTokens(input))
   const ast = fromMarkdown(source, {
     extensions: [
       // codeIndented 语法导致有前导空格的列表无法正常渲染
@@ -166,11 +166,17 @@ const groupInlineHtml = (node: Nodes): void => {
           }
         }
         if (end !== -1) {
-          const element = {
-            type: 'htmlElement',
-            tag,
-            children: children.slice(index + 1, end),
-          } as unknown as Nodes
+          const element =
+            tag === 'strong'
+              ? ({
+                  type: 'strong',
+                  children: children.slice(index + 1, end),
+                } as unknown as Nodes)
+              : ({
+                  type: 'htmlElement',
+                  tag,
+                  children: children.slice(index + 1, end),
+                } as unknown as Nodes)
           output.push(element)
           index = end
           continue
@@ -189,4 +195,111 @@ const groupInlineHtml = (node: Nodes): void => {
   for (const child of output) {
     groupInlineHtml(child)
   }
+}
+
+/**
+ * CommonMark 规范在「中文/全角标点紧贴 **」时会判定为非法定界符，一行出现多组时甚至会把
+ * 两组之间的正常正文反着加粗（例如 `他说**“别动！”**然后**（抬头）**` 会错把 `然后` 加粗）。
+ *
+ * 在送入 fromMarkdown 前按词法跳过围栏代码块、行内代码与数学公式，只对普通文本中
+ * 「首尾紧贴标点/符号的成对 `**...**`」转为白名单 `<strong>...</strong>`（后续在 AST 层
+ * 统一归一为标准 strong 节点），既彻底规避错位配对，又不留任何零宽脏字符。
+ */
+const PUNCT_OR_SYMBOL = /[\p{P}\p{S}]/u
+const CJK_STRONG_SEGMENT_RE = /(?<!\*)\*\*(?![*\s])((?:(?!\*\*)[^\n])+?)(?<![*\s])\*\*(?!\*)/g
+
+const rewritePlainTextStrong = (segment: string): string => {
+  if (!segment.includes('**')) {
+    return segment
+  }
+  return segment.replace(CJK_STRONG_SEGMENT_RE, (full, inner: string) => {
+    const first = inner[0] ?? ''
+    const last = inner[inner.length - 1] ?? ''
+    if (!PUNCT_OR_SYMBOL.test(first) && !PUNCT_OR_SYMBOL.test(last)) {
+      return full
+    }
+    return `<strong>${inner}</strong>`
+  })
+}
+
+const preprocessInlineLine = (line: string): string => {
+  if (!line.includes('**')) {
+    return line
+  }
+  let out = ''
+  let i = 0
+  let plainStart = 0
+  while (i < line.length) {
+    const ch = line[i]
+    // 跳过行内代码 `...`（支持多反引号定界）
+    if (ch === '`') {
+      let ticks = 1
+      while (i + ticks < line.length && line[i + ticks] === '`') {
+        ticks += 1
+      }
+      const fence = '`'.repeat(ticks)
+      const close = line.indexOf(fence, i + ticks)
+      if (close !== -1) {
+        out += rewritePlainTextStrong(line.slice(plainStart, i))
+        out += line.slice(i, close + ticks)
+        i = close + ticks
+        plainStart = i
+        continue
+      }
+      i += ticks
+      continue
+    }
+    // 跳过行内/块级数学公式 $...$ 或 $$...$$（忽略转义 \$）
+    if (ch === '$' && line[i - 1] !== '\\') {
+      const delim = line[i + 1] === '$' ? '$$' : '$'
+      const close = line.indexOf(delim, i + delim.length)
+      if (close !== -1) {
+        out += rewritePlainTextStrong(line.slice(plainStart, i))
+        out += line.slice(i, close + delim.length)
+        i = close + delim.length
+        plainStart = i
+        continue
+      }
+    }
+    i += 1
+  }
+  out += rewritePlainTextStrong(line.slice(plainStart))
+  return out
+}
+
+const preprocessCjkStrong = (input: string): string => {
+  if (!input.includes('**')) {
+    return input
+  }
+  const lines = input.split('\n')
+  let fenceChar = ''
+  let fenceLen = 0
+  let inMathBlock = false
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const line = lines[idx]
+    const trimmed = line.trimStart()
+    if (fenceChar) {
+      const closeMatch = new RegExp(`^${fenceChar}{${fenceLen},}\\s*$`)
+      if (closeMatch.test(trimmed)) {
+        fenceChar = ''
+        fenceLen = 0
+      }
+      continue
+    }
+    const openMatch = /^(`{3,}|~{3,})/.exec(trimmed)
+    if (openMatch) {
+      fenceChar = openMatch[1][0]
+      fenceLen = openMatch[1].length
+      continue
+    }
+    if (/^\$\$\s*$/.test(trimmed)) {
+      inMathBlock = !inMathBlock
+      continue
+    }
+    if (inMathBlock) {
+      continue
+    }
+    lines[idx] = preprocessInlineLine(line)
+  }
+  return lines.join('\n')
 }

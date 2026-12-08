@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslate } from '../../i18n/index.js'
 import { IconPanelLeftOutline16, IconSettingsOutline16, NewChatIcon } from '../base/icons.js'
 import { setSiderCollapsed } from '../../services/settings.js'
-import { groupSessions } from '../../services/chat/sessionGroups.js'
+import { groupSessions, sliceSessionGroups } from '../../services/chat/sessionGroups.js'
 import { newChat, removeSession, useChatStore } from '../../services/chat/store.js'
 import type { SessionSummary } from '../../services/chat/types.js'
 import { Button } from '../base/Button.js'
@@ -19,6 +19,9 @@ import { SessionSearch } from './SessionSearch.js'
 import { openSearchPage } from './searchPageState.js'
 import styles from './Sider.module.css'
 
+/** 侧边栏每批挂载的会话数：避免几百条历史会话一次塞进 DOM 导致切会话与右滑抽屉卡顿 */
+const SIDER_PAGE_SIZE = 50
+
 /** 展开的侧边栏：名称与收起按钮、开启新对话、按时间分组的会话列表、底部设置；移动端放在抽屉里，收起按钮关闭抽屉 */
 export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
   const t = useTranslate()
@@ -26,6 +29,7 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
   const activeId = useChatStore((state) => state.activeId)
   const pins = useChatStore((state) => state.pins)
   const [now, setNow] = useState(Date.now)
+  const [visibleLimit, setVisibleLimit] = useState(SIDER_PAGE_SIZE)
   // 置顶单独成一组排在最前，其余照旧按时间分组（否则钉了三个月的会话会插进「今天」里）
   const groups = useMemo(() => {
     const pinned = sessions
@@ -39,7 +43,14 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
       ...groupSessions(rest, now, t),
     ]
   }, [sessions, pins, now, t])
+  const { groups: visibleGroups, remaining: remainingSessions } = useMemo(
+    () => sliceSessionGroups(groups, visibleLimit),
+    [groups, visibleLimit]
+  )
   const [deleting, setDeleting] = useState<SessionSummary | null>(null)
+  const handleDelete = useCallback((target: SessionSummary) => {
+    setDeleting(target)
+  }, [])
   // 搜索时把普通列表藏起来，只留结果区
   const [searchActive, setSearchActive] = useState(false)
   const [deletePending, setDeletePending] = useState(false)
@@ -105,7 +116,7 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
       {/* 搜索时只把里面的列表藏起来，外层仍占着 flex:1，底部「设置」才不会浮上去 */}
       <div className={styles.listWrap}>
         <ScrollPane className={styles.listPane} contentClassName={styles.list} hidden={searchActive}>
-          {groups.map((group) => (
+          {visibleGroups.map((group) => (
             <div key={group.key} className={styles.section}>
               <div className={styles.sectionHeader}>{group.label}</div>
               {group.sessions.map((session) => (
@@ -114,11 +125,23 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
                   session={session}
                   active={session.id === activeId}
                   pinned={Boolean(pins[session.id])}
-                  onDelete={() => setDeleting(session)}
+                  onDelete={handleDelete}
                 />
               ))}
             </div>
           ))}
+          {remainingSessions > 0 ? (
+            <button
+              type="button"
+              className={styles.loadMore}
+              onClick={() => setVisibleLimit((prev) => prev + SIDER_PAGE_SIZE)}
+            >
+              {t('sessionSearchLoadMore', {
+                count: Math.min(SIDER_PAGE_SIZE, remainingSessions),
+              })}
+              （{remainingSessions}）
+            </button>
+          ) : null}
         </ScrollPane>
       </div>
       <div className={styles.bottom}>

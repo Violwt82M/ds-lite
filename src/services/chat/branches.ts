@@ -115,3 +115,39 @@ export const selectVersion = (original: Session, messageId: string): Session => 
     ),
   }
 }
+
+/**
+ * 揭示任意历史分支上的消息：从目标节点沿 parentId 向上回溯至根节点（带防环保护），
+ * 逐级调整祖先的 selectedChildId，使目标消息进入当前可见路径（用于搜索命中旧版本后的精准跳转）。
+ */
+export const revealMessageBranch = (original: Session, messageId: string): Session => {
+  const session = normalizeSession(original)
+  const byId = new Map(session.messages.map((item) => [item.id, item]))
+  if (!byId.has(messageId)) {
+    return original
+  }
+  const overrides = new Map<string, string>()
+  let nextRoot = session.rootMessageId
+  const visited = new Set<string>()
+  let cursor = byId.get(messageId)
+  while (cursor && !visited.has(cursor.id)) {
+    visited.add(cursor.id)
+    const parentId = cursor.parentId ?? null
+    if (parentId === null) {
+      nextRoot = cursor.id
+      break
+    }
+    overrides.set(parentId, cursor.id)
+    cursor = byId.get(parentId)
+  }
+  let changed = nextRoot !== session.rootMessageId
+  const messages = session.messages.map((item) => {
+    const childId = overrides.get(item.id)
+    if (childId && item.selectedChildId !== childId) {
+      changed = true
+      return { ...item, selectedChildId: childId }
+    }
+    return item
+  })
+  return changed ? { ...session, rootMessageId: nextRoot, messages } : original
+}

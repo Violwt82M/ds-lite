@@ -9,6 +9,7 @@ import {
   type PointerEvent,
   type RefObject,
 } from 'react'
+import { shouldCaptureScrollbarPointer } from './scrollbarHit.js'
 import styles from './Scrollbar.module.css'
 
 /** thumb 最小高度：再短就抓不住；手指的实际命中区由 CSS 里 20px 宽的轨道保证 */
@@ -228,9 +229,17 @@ export const Scrollbar = ({
     const y = event.clientY - rect.top
     const travel = next.viewportHeight - next.thumbHeight
     const ratio = travel > 0 ? next.maxScroll / travel : 0
-    const onThumb = y >= next.thumbTop && y <= next.thumbTop + next.thumbHeight
+    const { capture, onThumb } = shouldCaptureScrollbarPointer({
+      pointerType: event.pointerType,
+      y,
+      thumbTop: next.thumbTop,
+      thumbHeight: next.thumbHeight,
+    })
+    if (!capture) {
+      return
+    }
     if (!onThumb) {
-      // 按在轨道上：先把 thumb 中心挪到手指处（点哪跳哪），后续再按位移继续拖
+      // 鼠标按在轨道上：先把 thumb 中心挪到指针处（点哪跳哪），后续再按位移继续拖
       const target = travel > 0 ? clamp((y - next.thumbHeight / 2) / travel, 0, 1) : 0
       el.scrollTop = target * next.maxScroll
     }

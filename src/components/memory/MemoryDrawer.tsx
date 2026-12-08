@@ -55,8 +55,14 @@ const MemoryPanel = ({ session }: { session: Session }) => {
   const attachments = session.memory?.attachments ?? []
   const zh = locale === 'zh-CN'
   const roundCount = getUnfoldedRounds(session).length
-  // 与真正整理共用同一套保留上下文 token 数：说「能整理」就一定整理得出东西
-  const foldable = splitFoldableRounds(getUnfoldedRounds(session), memoryKeepTokens).foldable.length
+  // 手动整理时支持显式指定「保留最近 N 轮」，防止超长 RP 对话整理后只剩 2~3 轮
+  const [keepRoundsOverride, setKeepRoundsOverride] = useState<number | null>(null)
+  // 与真正整理共用同一套保留策略：说「能整理」就一定整理得出东西
+  const foldable = splitFoldableRounds(
+    getUnfoldedRounds(session),
+    memoryKeepTokens,
+    keepRoundsOverride ?? undefined
+  ).foldable.length
   const tokenStats = useMemo(() => {
     let totalInput = 0
     let cacheRead = 0
@@ -107,7 +113,12 @@ const MemoryPanel = ({ session }: { session: Session }) => {
   const onCompact = async () => {
     const before = getFoldedRounds(session.id)
     // 只有 1 轮可折叠时（常见于刚导入的老记录），保留 0 轮，别让按钮变成摆设
-    const options = roundCount < 2 ? { keep: 0 } : undefined
+    const options =
+      keepRoundsOverride !== null
+        ? { keep: keepRoundsOverride }
+        : roundCount < 2
+          ? { keep: 0 }
+          : undefined
     const ok = await compactSessionMemory(session.id, 'manual', options)
     if (ok) {
       showToast({
@@ -329,6 +340,24 @@ const MemoryPanel = ({ session }: { session: Session }) => {
           </div>
         </div>
         <div className={styles.hint}>{t('memoryModeHint')}</div>
+        <div className={styles.modeRow}>
+          <span className={styles.modeLabel}>{t('memoryKeepRoundsLabel')}</span>
+          <div className={styles.modeGroup}>
+            {([null, 6, 10, 20] as const).map((value) => (
+              <button
+                key={value === null ? 'auto' : value}
+                type="button"
+                className={keepRoundsOverride === value ? styles.modeActive : styles.mode}
+                onClick={() => setKeepRoundsOverride(value)}
+              >
+                {value === null
+                  ? t('memoryKeepRoundsAuto')
+                  : t('memoryKeepRoundsOption', { count: value })}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className={styles.hint}>{t('memoryKeepRoundsHint')}</div>
         <div className={styles.compactRow}>
           <Button size="m" disabled={blocked !== null} onClick={() => void onCompact()}>
             {compacting && progress

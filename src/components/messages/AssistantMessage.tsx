@@ -1,4 +1,5 @@
 import { useTranslate } from '../../i18n/index.js'
+import { isImeComposingKey } from '../../utils/ime.js'
 import clsx from 'clsx'
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { startMessageEditing, stopMessageEditing } from './editingState.js'
@@ -89,6 +90,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const compositionEndAtRef = useRef(0)
   // 只有已完成、不在流式输出、且有正文的回答可以编辑（拒答模板不参与）
   const canEdit = !streaming && message.status === 'done' && !!answer?.text && !refused
   const canSave = draft.trim() !== '' && !busy
@@ -173,8 +175,11 @@ export const AssistantMessage = memo(function AssistantMessage({
             autoFocus
             disabled={busy}
             onChange={(event) => setDraft(event.target.value)}
+            onCompositionEnd={() => {
+              compositionEndAtRef.current = Date.now()
+            }}
             onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing) {
+              if (isImeComposingKey(event, compositionEndAtRef.current)) {
                 return
               }
               if (event.key === 'Escape') {

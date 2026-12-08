@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core'
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem'
 import { cleanSessionText } from './clean.js'
 import type { SessionSearchDocs, StoredFile } from './db.js'
@@ -20,6 +21,8 @@ type SummaryMap = Record<string, StoredSessionSummary>
 type NativeMeta = {
   version: number
   migratedFromIdb: boolean
+  /** 是否已完成旧 IDB 与原生目录的幂等对账，完成后冷启动直接跳过避免反复扫旧库 */
+  reconciledFromIdb?: boolean
   /** 迁移统计：只用于诊断，缺省表示老版本写的 meta */
   migration?: {
     finishedAt: number
@@ -170,9 +173,34 @@ const readText = async (path: string): Promise<{ ok: true; text?: string } | { o
   }
 }
 
+/**
+ * 大会话 JSON 优先走 Capacitor.convertFileSrc + fetch 流式读取，
+ * 绕开 Filesystem.readFile 跨原生 Bridge 的大字符串 JSON 序列化（3~5 倍内存峰值，易致 OOM 闪退）。
+ * 任何环境不支持或异常时自动无感回退到普通 readText。
+ */
+const readLargeText = async (path: string): Promise<{ ok: true; text?: string } | { ok: false }> => {
+  if (typeof fetch === 'function' && typeof Capacitor?.convertFileSrc === 'function') {
+    try {
+      const { uri } = await Filesystem.getUri({ path, directory: Directory.Data })
+      if (uri) {
+        const url = Capacitor.convertFileSrc(uri)
+        if (url && url !== uri) {
+          const response = await fetch(url)
+          if (response.ok) {
+            return { ok: true, text: await response.text() }
+          }
+        }
+      }
+    } catch {
+      // 回退到常规 Filesystem.readFile
+    }
+  }
+  return readText(path)
+}
+
 /** 宽松读：会话文件/搜索索引/暂存/迁移用，坏数据一律当没有。 */
-const readJson = async <T>(path: string): Promise<T | undefined> => {
-  const res = await readText(path)
+const readJson = async <T>(path: string, preferStream = false): Promise<T | undefined> => {
+  const res = preferStream ? await readLargeText(path) : await readText(path)
   if (!res.ok || res.text === undefined) {
     return undefined
   }
@@ -680,6 +708,10 @@ let repairAttempted = false
  */
 export const reconcileMissingFromIdb = async (source: IdbMigrationSource): Promise<number> => {
   await ensureNativeMigrated(source)
+  const meta = await readJson<NativeMeta>(META_PATH)
+  if (meta?.reconciledFromIdb) {
+    return 0
+  }
   const tombs = await readTombstonesStrict()
   if (!tombs.ok) {
     return 0
@@ -695,17 +727,21 @@ export const reconcileMissingFromIdb = async (source: IdbMigrationSource): Promi
     return 0
   }
 
+  // 用一次 readdir 拿到原生目录已有文件名集合 O(1) 判重，替代逐条串行 Filesystem.stat 桥接风暴
+  const nativeFiles = await listSessionFiles()
+  const nativeIds = new Set(nativeFiles.map((entry) => entry.name.slice(0, -'.json'.length)))
+
   const missing: string[] = []
   for (const id of ids) {
-    if (tombs.value.ids[id]) {
-      continue
-    }
-    if (await fileExists(`${SESSIONS_DIR}/${id}.json`)) {
+    if (tombs.value.ids[id] || nativeIds.has(id)) {
       continue
     }
     missing.push(id)
   }
   if (missing.length === 0) {
+    if (meta) {
+      await writeJsonAtomic(META_PATH, { ...meta, reconciledFromIdb: true }).catch(() => {})
+    }
     return 0
   }
 
@@ -794,7 +830,7 @@ export const nativeLoadSession = async (
   source: IdbMigrationSource
 ): Promise<Session | undefined> => {
   await ensureNativeMigrated(source)
-  const native = await readJson<Session>(`${SESSIONS_DIR}/${id}.json`)
+  const native = await readJson<Session>(`${SESSIONS_DIR}/${id}.json`, true)
   if (native) {
     return native
   }
@@ -830,13 +866,19 @@ export const nativeLoadAllSearchDocs = async (
   try {
     const dir = await Filesystem.readdir({ path: SEARCH_DIR, directory: Directory.Data })
     const docs: SessionSearchDocs[] = []
+    let count = 0
     for (const entry of dir.files) {
       if (!entry.name.endsWith('.json')) {
         continue
       }
-      const doc = await readJson<SessionSearchDocs>(`${SEARCH_DIR}/${entry.name}`)
+      const doc = await readJson<SessionSearchDocs>(`${SEARCH_DIR}/${entry.name}`, true)
       if (doc) {
         docs.push(doc)
+      }
+      count += 1
+      // 分批让出主线程，避免海量搜索索引集中解析冻结 UI
+      if (count % 8 === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 0))
       }
     }
     return docs

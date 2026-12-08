@@ -1,6 +1,6 @@
 import { useTranslate } from '../../i18n/index.js'
 import clsx from 'clsx'
-import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   IconBrowseOutline16,
   IconBrowseWarningOutline16,
@@ -66,12 +66,13 @@ export const ReplyArea = memo(function ReplyArea({
   hasResponse: boolean
 }) {
   useTranslate()
-  // 流式进行中展开思考；发完自动折叠（对齐原版，可在「设置 → 外观」关掉）。
+  // 流式进行中展开思考；发完自动折叠（对齐原版，可在「设置 → 通用设置」关掉）。
   // 关掉后：新回答生成完保持展开；历史消息仍默认折叠，点标题可再展开。
+  // 用 useLayoutEffect 在浏览器绘制前同步收起，消除流式结束瞬间先展开一帧再闪一下折叠的跳动。
   const collapseThinking = useSettings((state) => state.collapseThinking)
   const [open, setOpen] = useState(() => streaming)
   const previousStreaming = useRef(streaming)
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (streaming !== previousStreaming.current) {
       previousStreaming.current = streaming
       if (streaming || collapseThinking) {

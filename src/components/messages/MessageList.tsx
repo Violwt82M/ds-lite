@@ -5,7 +5,7 @@ import {
   getVisibleMessages,
   type MessageVersions,
 } from '../../services/chat/branches.js'
-import { selectMessageVersion } from '../../services/chat/store.js'
+import { revealSessionMessage, selectMessageVersion } from '../../services/chat/store.js'
 import { useSessionPersona } from '../../services/persona/scope.js'
 import { usePersona } from '../../services/persona/store.js'
 import type { Session } from '../../services/chat/types.js'
@@ -16,6 +16,7 @@ import { AssistantMessage } from './AssistantMessage.js'
 import { ScrollToBottomContext } from './scrollContext.js'
 import { clearJump, useJumpTarget } from '../../services/chat/jumpTarget.js'
 import { UserMessage } from './UserMessage.js'
+import { computeVersionRestoreScrollTop } from './versionScroll.js'
 import type { Message } from '../../services/chat/types.js'
 import styles from './MessageList.module.css'
 
@@ -36,8 +37,8 @@ const getUploadRetryId = (messages: Message[], streaming: boolean) => {
 
 /** 距底部小于该值时视为在底部，流式内容增长时跟随 */
 const STICKY_THRESHOLD = 40
-/** 一次渲染的消息条数上限；长会话可能有几千条，收窄至 40 条既保证首屏秒开与滚动流畅，又不影响内存搜索跳转 */
-const RENDER_PAGE = 40
+/** 一次渲染的消息条数上限；收窄至 20 条（10 轮完整对话）大幅减少实时 DOM 与毛玻璃图层，不影响搜索跳转 */
+const RENDER_PAGE = 20
 /**
  * 从搜索结果跳进来时只渲染目标前后各这么多条。
  * 旧实现为了跳一条消息把「从这条到最新」全部渲染出来，4000 条的会话要渲染 4000 个
@@ -77,7 +78,12 @@ export const MessageList = ({
   const contentRef = useRef<HTMLDivElement>(null)
   const stickyRef = useRef(true)
   const scrollTopRef = useRef(0)
-  const restoreScrollRef = useRef<{ messageId: string; top: number } | null>(null)
+  const restoreScrollRef = useRef<{
+    messageId: string
+    anchorTop: number
+    prevMessageTop: number | null
+  } | null>(null)
+  const skipAutoBottomRef = useRef(false)
   const t = useTranslate()
   const messages = useMemo(() => getVisibleMessages(session), [session])
   // 从搜索结果点进来时，首帧就直接渲染目标附近：先渲染 200 条再改窗口是白费一次重排
@@ -186,18 +192,40 @@ export const MessageList = ({
     return () => observer.disconnect()
   }, [isMobile, scrollToBottom])
 
-  // 切换版本后将选择器留在原位置，避免回答长短变化导致操作区跳出视口。
+  // 切换版本后应用方案 B 锚定：尽量稳住按钮方便连点，但变短时加顶部刹车，绝不把上方用户消息拽到屏幕正中。
+  // 单独监听 messages，确保切换历史消息（非最后一条）的版本也能及时生效并清理锚点。
   useLayoutEffect(() => {
     const anchor = restoreScrollRef.current
     const scroll = scrollRef.current
-    if (anchor && scroll) {
-      const switcher = scroll.querySelector<HTMLElement>(
-        `[data-message-version="${CSS.escape(anchor.messageId)}"]`
-      )
-      if (switcher) {
-        scroll.scrollTop += switcher.getBoundingClientRect().top - anchor.top
-      }
-      restoreScrollRef.current = null
+    if (!anchor || !scroll) {
+      return
+    }
+    const switcher = scroll.querySelector<HTMLElement>(
+      `[data-message-version="${CSS.escape(anchor.messageId)}"]`
+    )
+    const messageEl = scroll.querySelector<HTMLElement>(
+      `[data-message-id="${CSS.escape(anchor.messageId)}"]`
+    )
+    if (switcher && messageEl) {
+      const nextTop = computeVersionRestoreScrollTop({
+        currentScrollTop: scroll.scrollTop,
+        maxScrollTop: scroll.scrollHeight - scroll.clientHeight,
+        scrollViewportTop: scroll.getBoundingClientRect().top,
+        anchorTop: anchor.anchorTop,
+        switcherTop: switcher.getBoundingClientRect().top,
+        messageTop: messageEl.getBoundingClientRect().top,
+        prevMessageTop: anchor.prevMessageTop,
+      })
+      scroll.scrollTop = nextTop
+      scrollTopRef.current = scroll.scrollTop
+    }
+    restoreScrollRef.current = null
+  }, [messages])
+
+  // 切换会话或来了新消息时自动滚到底部；刚执行完版本切换时跳过，避免覆盖上面的锚定位置。
+  useLayoutEffect(() => {
+    if (skipAutoBottomRef.current) {
+      skipAutoBottomRef.current = false
       return
     }
     stickyRef.current = true
@@ -207,11 +235,12 @@ export const MessageList = ({
   useEffect(closeSearchPanel, [session.id, lastMessageId])
 
   const selectVersion = useCallback(
-    (messageId: string, anchorTop: number) => {
+    (messageId: string, anchorTop: number, prevMessageTop: number | null) => {
       if (streaming) {
         return
       }
-      restoreScrollRef.current = { messageId, top: anchorTop }
+      restoreScrollRef.current = { messageId, anchorTop, prevMessageTop }
+      skipAutoBottomRef.current = true
       stickyRef.current = false
       closeSearchPanel()
       selectMessageVersion(session.id, messageId)
@@ -316,6 +345,10 @@ export const MessageList = ({
     }
     const index = messages.findIndex((message) => message.id === jumpTarget.messageId)
     if (index < 0) {
+      // 目标可能在重新生成/编辑前的历史分支里：自动切换到包含该消息的分支
+      if (!streaming && session.messages.some((message) => message.id === jumpTarget.messageId)) {
+        revealSessionMessage(session.id, jumpTarget.messageId)
+      }
       return
     }
     const next = windowAround(session.id, index, messages.length)
@@ -327,7 +360,7 @@ export const MessageList = ({
         ? previous
         : next
     )
-  }, [jumpTarget, session.id, messages])
+  }, [jumpTarget, session.id, session.messages, messages, streaming])
 
   const lastIndex = shown.length - 1
   const uploadRetryId = getUploadRetryId(messages, streaming)

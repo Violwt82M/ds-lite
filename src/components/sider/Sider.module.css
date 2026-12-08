@@ -101,6 +101,26 @@
   scrollbar-color: var(--scroll-color) transparent;
 }
 
+.loadMore {
+  display: block;
+  width: 100%;
+  margin: 10px 0 14px;
+  padding: 8px 12px;
+  border: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.22));
+  border-radius: 10px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 13px;
+  text-align: center;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
 .section {
   position: relative;
   margin-top: 16px;
@@ -241,7 +261,7 @@
 
   .bottom {
     height: auto;
-    padding: 12px 0;
+    padding: 12px 0 calc(12px + var(--ds-nav-inset, env(safe-area-inset-bottom, 0px)));
   }
 
   .settings {

@@ -25,7 +25,6 @@ import {
   setAiBubble,
   setBalanceTierColor,
   setBubbleSkin,
-  setCollapseThinking,
   setShowReadMark,
   setShowTokenUsage,
   useSettings,
@@ -201,7 +200,6 @@ export const AppearanceSetting = () => {
   const bubbleSkin = useSettings((state) => state.bubbleSkin)
   const aiBubble = useSettings((state) => state.aiBubble)
   const showReadMark = useSettings((state) => state.showReadMark)
-  const collapseThinking = useSettings((state) => state.collapseThinking)
   const showTokenUsage = useSettings((state) => state.showTokenUsage)
   const balanceTierColor = useSettings((state) => state.balanceTierColor)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -374,20 +372,6 @@ export const AppearanceSetting = () => {
             onClick={() => setShowReadMark(!showReadMark)}
           >
             {t(showReadMark ? 'bubbleSkinOn' : 'bubbleSkinOff')}
-          </Button>
-        }
-      />
-      <Row
-        label={t('settingsCollapseThinking')}
-        description={t('collapseThinkingHint')}
-        action={
-          <Button
-            variant={collapseThinking ? 'primary' : 'outlined'}
-            size="m"
-            className={settingsStyles.cellButton}
-            onClick={() => setCollapseThinking(!collapseThinking)}
-          >
-            {t(collapseThinking ? 'bubbleSkinOn' : 'bubbleSkinOff')}
           </Button>
         }
       />

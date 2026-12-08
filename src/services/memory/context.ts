@@ -115,7 +115,9 @@ export const splitFoldableRounds = (
   const kept: [UserMessage, AssistantMessage][] = []
   const foldable: [UserMessage, AssistantMessage][] = []
   rounds.forEach((round, index) => {
-    const hasFiles = round[0].files.length > 0 && index < rounds.length - 1
+    // 仅在自动 token 预算切分时优先折叠非末轮附件；用户显式指定保留轮数时严格尊重该轮数窗口
+    const hasFiles =
+      keepCountOverride === undefined && round[0].files.length > 0 && index < rounds.length - 1
     if (index < keepFrom || hasFiles) {
       foldable.push(round)
     } else {

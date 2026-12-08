@@ -1,4 +1,5 @@
 import { HIDDEN_FILE_INPUT_STYLE } from '../../utils/hiddenFileInput.js'
+import { isImeComposingKey } from '../../utils/ime.js'
 import clsx from 'clsx'
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -81,6 +82,7 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   const cameraInputRef = useRef<HTMLInputElement>(null)
   const photoInputRef = useRef<HTMLInputElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const compositionEndAtRef = useRef(0)
   const togglesRef = useRef<HTMLDivElement>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   // 「更多」展开的附件面板：点按钮后输入框连同面板一起上移，点外面 / Esc 收起
@@ -449,8 +451,11 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
               event.currentTarget.focus({ preventScroll: true })
             }
           }}
+          onCompositionEnd={() => {
+            compositionEndAtRef.current = Date.now()
+          }}
           onKeyDown={(event) => {
-            if (event.key !== 'Enter' || event.nativeEvent.isComposing) {
+            if (event.key !== 'Enter' || isImeComposingKey(event, compositionEndAtRef.current)) {
               return
             }
             // 触屏设备（手机 / 平板 / iOS 网页版）：回车当换行，发送交给右下角按钮

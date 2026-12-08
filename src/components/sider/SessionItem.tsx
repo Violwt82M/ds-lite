@@ -22,6 +22,7 @@ import {
   useWallpaper,
 } from '../../services/wallpaper.js'
 import { HIDDEN_FILE_INPUT_STYLE } from '../../utils/hiddenFileInput.js'
+import { isImeComposingKey } from '../../utils/ime.js'
 import { showToast } from '../base/toastState.js'
 import type { SessionSummary } from '../../services/chat/types.js'
 import { IconButton } from '../base/IconButton.js'
@@ -41,13 +42,14 @@ export const SessionItem = memo(function SessionItem({
   active: boolean
   /** 已置顶：列表里靠「置顶」分组体现，菜单里多一个「取消置顶」（列表不再画图钉） */
   pinned: boolean
-  onDelete: () => void
+  onDelete: (session: SessionSummary) => void
 }) {
   const t = useTranslate()
   const [editing, setEditing] = useState(false)
   const [exportTxtOpen, setExportTxtOpen] = useState(false)
   const [bgCropFile, setBgCropFile] = useState<File | null>(null)
   const bgInputRef = useRef<HTMLInputElement>(null)
+  const compositionEndAtRef = useRef(0)
   const hasSessionBg = useWallpaper((state) => Boolean(state.sessionWallpapers[session.id]))
   const displayTitle = session.title || t('untitledChat')
 
@@ -65,8 +67,11 @@ export const SessionItem = memo(function SessionItem({
         autoFocus
         onFocus={(event) => event.target.select()}
         onBlur={(event) => finish(event.target.value)}
+        onCompositionEnd={() => {
+          compositionEndAtRef.current = Date.now()
+        }}
         onKeyDown={(event) => {
-          if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+          if (event.key === 'Enter' && !isImeComposingKey(event, compositionEndAtRef.current)) {
             finish(event.currentTarget.value)
           } else if (event.key === 'Escape') {
             setEditing(false)
@@ -158,7 +163,7 @@ export const SessionItem = memo(function SessionItem({
               label: t('delete'),
               icon: <IconTrashOutline16 />,
               danger: true,
-              onSelect: onDelete,
+              onSelect: () => onDelete(session),
             },
           ]}
         >

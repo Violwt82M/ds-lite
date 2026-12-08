@@ -1,10 +1,10 @@
 .message {
   position: relative;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   user-select: none;
   -webkit-user-select: none;
-  /* 屏幕外消息跳过布局与毛玻璃绘制，滚动与流式输出更流畅，同时保留 Ctrl+F 查找 */
-  content-visibility: auto;
-  contain-intrinsic-size: auto 220px;
 
   &:hover .actions,
   &:focus-within .actions {
@@ -154,6 +154,9 @@
   display: inline-block;
   box-sizing: border-box;
   max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   padding: 12px 16px;
   border: 1px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.08));
   border-radius: 18px;
@@ -397,7 +400,7 @@
   white-space: nowrap;
 }
 
-/* 壁纸模式下给气泡下方的操作栏与字数/用量加半透磨砂胶囊底板，防止图标和字融进花壁纸 */
+/* 壁纸模式下给气泡下方的操作栏与字数/用量加半透胶囊底板（不用 backdrop-filter，大幅减少整页实时毛玻璃合成层数量） */
 :global(body[data-wallpaper]:not([data-wallpaper='none'])) .bottom {
   left: 0;
   width: fit-content;
@@ -406,9 +409,7 @@
   padding: 4px 10px;
   border-radius: 999px;
   border: 1px solid rgba(0, 0, 0, 0.08);
-  background: rgba(255, 255, 255, 0.78);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
+  background: rgba(255, 255, 255, 0.86);
   color: #1f2329;
   --dsw-alias-label-primary: #1f2329;
   --dsw-alias-label-secondary: #374151;
@@ -417,7 +418,7 @@
 
 :global(body[data-wallpaper]:not([data-wallpaper='none']).dark) .bottom {
   border-color: rgba(255, 255, 255, 0.16);
-  background: rgba(18, 22, 30, 0.78);
+  background: rgba(18, 22, 30, 0.84);
   color: #f0f4fa;
   --dsw-alias-label-primary: #f0f4fa;
   --dsw-alias-label-secondary: rgba(240, 244, 250, 0.86);
@@ -429,13 +430,11 @@
   margin-left: auto;
   padding: 1px 8px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.74);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
+  background: rgba(255, 255, 255, 0.84);
   color: #374151;
 }
 
 :global(body[data-wallpaper]:not([data-wallpaper='none']).dark) .charCount {
-  background: rgba(18, 22, 30, 0.74);
+  background: rgba(18, 22, 30, 0.82);
   color: rgba(240, 244, 250, 0.84);
 }

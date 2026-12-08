@@ -99,8 +99,11 @@
   flex: 1;
   flex-direction: column;
   min-height: 0;
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior-y: contain;
+  /* 关闭浏览器自动滚动锚定：切换消息版本替换节点时避免 Android WebView 私自把上方用户消息顶到屏幕中间 */
+  overflow-anchor: none;
   /* 原生滚动条换成 <Scrollbar> 画的覆盖式滑块，这里必须彻底藏掉。
      没了原生滚动条，原来 scrollbar-gutter: stable both-edges 给滚动条留的两侧空位也就没意义了，
      一并去掉，否则消息列两侧会白多出十几像素。 */
@@ -128,6 +131,8 @@
 .column {
   width: calc(var(--message-list-max-width) - 2 * var(--message-list-padding-horizontal));
   max-width: calc(100% - 40px);
+  min-width: 0;
+  box-sizing: border-box;
   margin: 0 auto;
   padding-bottom: 24px;
 }

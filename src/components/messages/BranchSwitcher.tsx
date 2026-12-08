@@ -6,7 +6,11 @@ import { IconButton } from '../base/IconButton.js'
 import styles from './BranchSwitcher.module.css'
 
 export type { MessageVersions } from '../../services/chat/branches.js'
-export type SelectMessageVersion = (messageId: string, anchorTop: number) => void
+export type SelectMessageVersion = (
+  messageId: string,
+  anchorTop: number,
+  prevMessageTop: number | null
+) => void
 
 export const BranchSwitcher = ({
   versions,
@@ -22,7 +26,9 @@ export const BranchSwitcher = ({
   const { ids, index } = versions
   const select = (messageId: string) => {
     if (anchorRef.current) {
-      onSelect(messageId, anchorRef.current.getBoundingClientRect().top)
+      const messageEl = anchorRef.current.closest<HTMLElement>('[data-message-id]')
+      const prevMessageTop = messageEl ? messageEl.getBoundingClientRect().top : null
+      onSelect(messageId, anchorRef.current.getBoundingClientRect().top, prevMessageTop)
     }
   }
   if (ids.length <= 1) {

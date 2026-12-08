@@ -1,4 +1,3 @@
-import { getVisibleMessages } from './branches.js'
 import {
   loadAllSearchDocs,
   loadSession,
@@ -40,10 +39,10 @@ const MAX_HITS_PER_SESSION = 1000
 const REINDEX_DELAY_MS = 1200
 /**
  * 索引格式版本，与 db.ts 的 SessionSearchDocs.v 对应。
- * 2：SearchDoc 增加 at（消息时间），搜索结果右下角要显示日期。旧索引没有这个字段，
- * 靠 updatedAt 比对发现不了（会话没变），必须用版本号强制重建一次。
+ * 2：SearchDoc 增加 at（消息时间）。
+ * 3：索引覆盖全部消息版本（含重新生成/编辑前的历史分支），点击命中可自动切分支定位。
  */
-const DOC_VERSION = 2
+const DOC_VERSION = 3
 
 /** 一条正文命中：只带消息 id、角色和片段，会话信息在 SearchGroup 上 */
 export type SearchHit = {
@@ -77,22 +76,56 @@ export type SearchResult = {
 
 export type IndexProgress = { done: number; total: number }
 
-/** 整库索引缓存：一次加载常驻内存，新数据只更新对应会话那一条 */
+/** 整库索引缓存：按需加载，闲置后自动释放归还 V8 堆内存，避免重度用户越用越卡 */
+const SEARCH_CACHE_IDLE_MS = 3 * 60_000
 let cache: Map<string, SessionSearchDocs> | null = null
 let loading: Promise<Map<string, SessionSearchDocs>> | null = null
+let idleReleaseTimer: ReturnType<typeof setTimeout> | null = null
 /** 同一时间只跑一个重建任务：多次调用共享同一个 Promise */
 let warming: Promise<void> | null = null
 /** 待重建的会话（保存后防抖） */
 const dirty = new Map<string, { session: Session; timer: ReturnType<typeof setTimeout> }>()
 
+const scheduleCacheRelease = (): void => {
+  if (idleReleaseTimer !== null) {
+    clearTimeout(idleReleaseTimer)
+  }
+  idleReleaseTimer = setTimeout(() => {
+    idleReleaseTimer = null
+    if (!warming) {
+      cache = null
+      loading = null
+    }
+  }, SEARCH_CACHE_IDLE_MS)
+  // Node 测试环境不要因为闲置定时器挂住进程退出
+  if (typeof idleReleaseTimer === 'object' && idleReleaseTimer !== null && 'unref' in idleReleaseTimer) {
+    ;(idleReleaseTimer as { unref?: () => void }).unref?.()
+  }
+}
+
+/** 立即释放内存中的全文搜索索引（磁盘索引不受影响，下次搜索按需重新加载） */
+export const releaseSearchIndexCache = (): void => {
+  if (idleReleaseTimer !== null) {
+    clearTimeout(idleReleaseTimer)
+    idleReleaseTimer = null
+  }
+  cache = null
+  loading = null
+}
+
+/** 诊断与测试用：判断当前内存是否加载了整库搜索索引 */
+export const isSearchIndexCacheLoaded = (): boolean => cache !== null
+
 const readCache = (): Promise<Map<string, SessionSearchDocs>> => {
   if (cache) {
+    scheduleCacheRelease()
     return Promise.resolve(cache)
   }
   loading ??= loadAllSearchDocs()
     .then((records) => {
       const map = new Map(records.map((record) => [record.id, record]))
       cache = map
+      scheduleCacheRelease()
       return map
     })
     .catch((error: unknown) => {
@@ -103,10 +136,10 @@ const readCache = (): Promise<Map<string, SessionSearchDocs>> => {
   return loading
 }
 
-/** 抽取一个会话的正文（只走当前选中分支，切走的版本搜出来也没有上下文） */
-const buildDocs = (session: Session): SearchDoc[] => {
+/** 抽取一个会话的全部正文（含重新生成与编辑前的历史分支版本，便于用户找回旧版正文与指令） */
+export const buildSessionSearchDocs = (session: Session): SearchDoc[] => {
   const docs: SearchDoc[] = []
-  for (const message of getVisibleMessages(session)) {
+  for (const message of session.messages) {
     const text = messageText(message)
     if (text) {
       docs.push({ id: message.id, role: message.role, text, at: message.createdAt })
@@ -119,13 +152,17 @@ const toRecord = (session: Session): SessionSearchDocs => ({
   id: session.id,
   updatedAt: session.updatedAt,
   v: DOC_VERSION,
-  docs: buildDocs(session),
+  docs: buildSessionSearchDocs(session),
 })
 
 const writeSession = async (session: Session): Promise<void> => {
   const record = toRecord(session)
   await saveSearchDocs(record)
-  ;(await readCache()).set(session.id, record)
+  // 仅当搜索内存缓存已加载时顺手更新，绝不在新会话发消息时反向触发整库读盘进内存
+  if (cache) {
+    cache.set(session.id, record)
+    scheduleCacheRelease()
+  }
 }
 
 /** 会话保存后调用：防抖重建该会话的索引（含流式回复，收尾时再写一次就稳了） */

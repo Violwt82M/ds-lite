@@ -1,4 +1,5 @@
 import { useTranslate } from '../../i18n/index.js'
+import { isImeComposingKey } from '../../utils/ime.js'
 import clsx from 'clsx'
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { startMessageEditing, stopMessageEditing } from './editingState.js'
@@ -47,6 +48,7 @@ export const UserMessage = memo(function UserMessage({
   const [collapsed, setCollapsed] = useState(false)
   const isLongMessage = message.content.length > 300 || message.content.split('\n').length > 8
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const compositionEndAtRef = useRef(0)
   const isMobile = useIsMobile()
   // 自定义头像属于外观设置，直接订阅 store，不用从 MessageList 一层层传
   const userAvatar = useAppearance((state) => state.userAvatar)
@@ -118,8 +120,11 @@ export const UserMessage = memo(function UserMessage({
             value={draft}
             disabled={busy}
             onChange={(event) => setDraft(event.target.value)}
+            onCompositionEnd={() => {
+              compositionEndAtRef.current = Date.now()
+            }}
             onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing) {
+              if (isImeComposingKey(event, compositionEndAtRef.current)) {
                 return
               }
               if (event.key === 'Escape') {

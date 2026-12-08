@@ -77,6 +77,8 @@ export const SessionSearch = ({
   const [progress, setProgress] = useState<IndexProgress | null>(null)
   /** 索引补齐后加一：让已有结果重新扫一遍（第一次搜索可能只搜到一半的会话） */
   const [indexVersion, setIndexVersion] = useState(0)
+  /** 仅当真正打开全屏搜索页、聚焦搜索框或输入关键词时才按需加载/补齐搜索索引，平时绝不把全库正文塞进内存 */
+  const [engaged, setEngaged] = useState(page)
   const composing = useRef(false)
   const keyword = committed.trim()
 
@@ -84,8 +86,11 @@ export const SessionSearch = ({
     onActiveChange?.(keyword !== '')
   }, [keyword, onActiveChange])
 
-  // 启动时补齐索引（只补缺的和过期的）；全屏页一打开就开始，抽屉里进搜索页也不必等
+  // 按需补齐索引：只在全屏搜索页打开或用户真的点进搜索框时启动，拉抽屉切会话不再触发全库读盘
   useEffect(() => {
+    if (!page && !engaged && !keyword) {
+      return
+    }
     let cancelled = false
     void warmSearchIndex((next) => {
       if (!cancelled) {
@@ -100,7 +105,7 @@ export const SessionSearch = ({
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [page, engaged, keyword])
 
   // 关键词变了就重新扫索引：命中即停，最多 MAX_ROWS 条
   useEffect(() => {
@@ -205,7 +210,9 @@ export const SessionSearch = ({
               if (onRequestPage) {
                 event.currentTarget.blur()
                 onRequestPage()
+                return
               }
+              setEngaged(true)
             }}
             onChange={(event) => {
               const value = event.currentTarget.value

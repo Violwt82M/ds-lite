@@ -48,6 +48,7 @@ import {
   setLocation,
   setThemePreference,
   setThinkingEffort,
+  setCollapseThinking,
   setTtsVoice,
   setDocumentBudget,
   setReadAloudEnabled,
@@ -206,6 +207,7 @@ const SettingsContent = () => {
               <ModelSetting />
               <RecordModelSetting />
               <ThinkingEffortSetting />
+              <CollapseThinkingSetting />
               <LocaleSetting />
               <ReadAloudFoldSection />
               <LocationSetting />
@@ -794,6 +796,29 @@ const ThinkingEffortSetting = () => {
           ]}
           onChange={setThinkingEffort}
         />
+      }
+    />
+  )
+}
+
+/** 思考自动折叠：回答生成完是否自动收起思考过程（放在通用设置显眼处，紧挨思考强度） */
+const CollapseThinkingSetting = () => {
+  const t = useTranslate()
+  const collapseThinking = useSettings((state) => state.collapseThinking)
+  return (
+    <SettingCell
+      label={t('settingsCollapseThinking')}
+      description={t('collapseThinkingHint')}
+      status={null}
+      action={
+        <Button
+          variant={collapseThinking ? 'primary' : 'outlined'}
+          size="m"
+          className={styles.cellButton}
+          onClick={() => setCollapseThinking(!collapseThinking)}
+        >
+          {t(collapseThinking ? 'bubbleSkinOn' : 'bubbleSkinOff')}
+        </Button>
       }
     />
   )
