@@ -1,4 +1,5 @@
 import type { StoredFile } from './db.js'
+import type { Session } from './types.js'
 
 /**
  * 会话 store 的全部运行期可变状态（原散落在 store.ts 顶层的 15+ 个模块级单例）。
@@ -16,6 +17,7 @@ export type ChatRuntime = {
   streamFlushes: Map<string, () => void>
   sessionLoads: Map<string, { promise: Promise<void> }>
   saveAttempts: Map<string, number>
+  savedRecordRefs: Map<string, Session>
   persistQueues: Map<string, Promise<void>>
   compactionTasks: Map<string, Promise<boolean>>
   memoryControllers: Map<string, AbortController>
@@ -40,6 +42,7 @@ export const createChatRuntime = (): ChatRuntime => {
     streamFlushes: new Map<string, () => void>(),
     sessionLoads: new Map<string, { promise: Promise<void> }>(),
     saveAttempts: new Map<string, number>(),
+    savedRecordRefs: new Map<string, Session>(),
     persistQueues: new Map<string, Promise<void>>(),
     compactionTasks: new Map<string, Promise<boolean>>(),
     memoryControllers: new Map<string, AbortController>(),
@@ -66,6 +69,7 @@ export const createChatRuntime = (): ChatRuntime => {
       runtime.streamFlushes.clear()
       runtime.sessionLoads.clear()
       runtime.saveAttempts.clear()
+      runtime.savedRecordRefs.clear()
       runtime.persistQueues.clear()
       runtime.compactionTasks.clear()
       runtime.memoryControllers.clear()

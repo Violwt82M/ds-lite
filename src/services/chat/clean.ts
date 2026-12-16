@@ -62,6 +62,12 @@ export const cleanSessionText = (session: Session): Session => {
   if (title !== session.title) {
     changed = true
   }
+  const now = Date.now()
+  const createdAt = Number.isFinite(session.createdAt) ? session.createdAt : now
+  const updatedAt = Number.isFinite(session.updatedAt) ? session.updatedAt : createdAt
+  if (createdAt !== session.createdAt || updatedAt !== session.updatedAt) {
+    changed = true
+  }
   const messages = session.messages.map((message) => {
     const cleaned = cleanMessage(message)
     if (cleaned !== message) {
@@ -105,6 +111,8 @@ export const cleanSessionText = (session: Session): Session => {
   return {
     ...session,
     title,
+    createdAt,
+    updatedAt,
     messages,
     ...(memory !== undefined ? { memory } : {}),
     ...(records !== undefined ? { records } : {}),

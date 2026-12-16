@@ -185,7 +185,9 @@ const readLargeText = async (path: string): Promise<{ ok: true; text?: string } 
       if (uri) {
         const url = Capacitor.convertFileSrc(uri)
         if (url && url !== uri) {
-          const response = await fetch(url)
+          // 必须禁用 HTTP 缓存：写后读校验连续 fetch 同一个 _capacitor_file_ URL，
+          // 若命中 WebView 缓存会读回上一轮的旧 JSON，误报 StorageVerifyError 保存失败。
+          const response = await fetch(url, { cache: 'no-store' })
           if (response.ok) {
             return { ok: true, text: await response.text() }
           }
@@ -201,14 +203,28 @@ const readLargeText = async (path: string): Promise<{ ok: true; text?: string } 
 /** 宽松读：会话文件/搜索索引/暂存/迁移用，坏数据一律当没有。 */
 const readJson = async <T>(path: string, preferStream = false): Promise<T | undefined> => {
   const res = preferStream ? await readLargeText(path) : await readText(path)
-  if (!res.ok || res.text === undefined) {
-    return undefined
+  if (res.ok && res.text !== undefined) {
+    try {
+      return JSON.parse(res.text) as T
+    } catch {
+      // 流式 fetch 偶发截断或空流时，退回 Filesystem.readFile 再读一次，避免误判丢盘
+      if (!preferStream) {
+        return undefined
+      }
+    }
   }
-  try {
-    return JSON.parse(res.text) as T
-  } catch {
-    return undefined
+  if (preferStream) {
+    const fallback = await readText(path)
+    if (!fallback.ok || fallback.text === undefined) {
+      return undefined
+    }
+    try {
+      return JSON.parse(fallback.text) as T
+    } catch {
+      return undefined
+    }
   }
+  return undefined
 }
 
 const blobToBase64 = (blob: Blob): Promise<string> =>
@@ -358,16 +374,16 @@ const updateSummaries = <T>(mutate: (map: SummaryMap) => T): Promise<T> =>
     }
     const map: SummaryMap = { ...read.map }
     const result = mutate(map)
-    summariesCache = map
     await writeSummariesWithBackup(map)
+    summariesCache = map
     return result
   })
 
 /** 索引整体替换：只用于「从备份恢复失败后，用 sessions/ 目录重建」和清空全部。 */
 const replaceSummaries = (map: SummaryMap): Promise<void> =>
   withIndex(async () => {
-    summariesCache = map
     await writeSummariesWithBackup(map)
+    summariesCache = map
   })
 
 /** 删除一条索引并返回被删项/剩余引用：用重建对象代替动态 delete（V8 快属性）。 */
@@ -391,8 +407,8 @@ const removeSummary = (
         stillReferenced.add(fid)
       }
     }
-    summariesCache = next
     await writeSummariesWithBackup(next)
+    summariesCache = next
     return { target, stillReferenced }
   })
 
@@ -452,8 +468,8 @@ const recordTombstones = (ids: Iterable<string>, clearedAt?: number): Promise<vo
     if (!changed) {
       return
     }
-    tombstonesCache = next
     await writeJsonAtomic(TOMBSTONES_PATH, next)
+    tombstonesCache = next
   })
 
 /** 清空全部前，把「原生列表里的 id + 旧 IDB 里全部 id」都记成墓碑。 */

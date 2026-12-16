@@ -1,6 +1,12 @@
 import { useSyncExternalStore } from 'react'
 import { useSettings, type ThemePreference } from '../services/settings.js'
 import { syncStatusBarAppearance } from '../services/wallpaper.js'
+import {
+  computeViewportVars,
+  IDENTITY_ZOOM_METRICS,
+  measureBodyZoomMetrics,
+  setZoomMetrics,
+} from './zoomMetrics.js'
 
 export type Theme = 'light' | 'dark'
 
@@ -62,28 +68,38 @@ const syncTheme = () => {
   }
 }
 
+let appliedFontScale: number | null = null
+
 /**
  * 字号缩放：整页缩放而不是改每个 font-size，改动小、覆盖全。
  * 用 body 上的 zoom（Chromium/WebKit 都支持），弹窗也挂在 body 下，一起缩放。
+ * 先应用 body.style.zoom，再通过一次性隐形探针实测当前内核是否会同步缩放 vh/dvh：
+ * 只有确实被缩放的内核才用 calc(100dvh / zoom) 补偿，防止部分 WebKit / 非标准内核在 90% 时撑成 111% 屏高把底部「设置」按钮顶出屏幕。
  */
 const syncFontScale = () => {
   const scale = useSettings.getState().fontScale
   const zoom = scale === 100 ? 1 : scale / 100
+  if (scale === appliedFontScale && (zoom === 1 || window.innerHeight > 0)) {
+    return
+  }
   const root = document.documentElement.style
-  root.setProperty('--app-zoom', String(zoom))
-  // 视口单位（vh/vw）不会跟着 zoom 变，这里按比例换算成新值。
-  // 用字面量而不是 CSS 里的 calc(100vh / var(--app-zoom))：老内核对
-  // 「除以变量」支持不一致，值失效会让整页高度塌成 0（荣耀白屏同源问题）。
-  if (zoom === 1) {
+  document.body.style.zoom = zoom === 1 ? '' : String(zoom)
+  const metrics = zoom === 1 ? IDENTITY_ZOOM_METRICS : measureBodyZoomMetrics(zoom)
+  if (zoom === 1 || window.innerHeight > 0) {
+    appliedFontScale = scale
+  }
+  setZoomMetrics(metrics)
+  root.setProperty('--app-zoom', String(metrics.bodyPxScale))
+  const vars = computeViewportVars(metrics)
+  if (vars.vh === null) {
     root.removeProperty('--app-vh')
     root.removeProperty('--app-vw')
     root.removeProperty('--app-dvh')
   } else {
-    root.setProperty('--app-vh', `calc(100vh / ${zoom})`)
-    root.setProperty('--app-vw', `calc(100vw / ${zoom})`)
-    root.setProperty('--app-dvh', `calc(100dvh / ${zoom})`)
+    root.setProperty('--app-vh', vars.vh)
+    root.setProperty('--app-vw', vars.vw ?? '100vw')
+    root.setProperty('--app-dvh', vars.dvh ?? '100dvh')
   }
-  document.body.style.zoom = zoom === 1 ? '' : String(zoom)
 }
 
 /** 首屏渲染前同步应用一次，之后随主题设置与系统深浅色变化更新 */
@@ -92,7 +108,14 @@ export const setupTheme = () => {
   syncFontScale()
   useSettings.subscribe(syncFontScale)
   if (document.readyState !== 'complete') {
-    window.addEventListener('load', syncPageBackground, { once: true })
+    window.addEventListener(
+      'load',
+      () => {
+        syncPageBackground()
+        syncFontScale()
+      },
+      { once: true }
+    )
   }
   query.addEventListener('change', syncTheme)
   useSettings.subscribe(syncTheme)

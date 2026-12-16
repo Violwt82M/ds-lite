@@ -42,9 +42,12 @@ export const verifySavedSessionHeader = async (
   if (!actual) {
     throw new StorageVerifyError(`写后读校验失败：会话 ${expected.id} 未落盘`)
   }
+  const sameUpdatedAt = Number.isFinite(expected.updatedAt)
+    ? actual.updatedAt === expected.updatedAt
+    : !Number.isFinite(actual.updatedAt)
   if (
     actual.id !== expected.id ||
-    actual.updatedAt !== expected.updatedAt ||
+    !sameUpdatedAt ||
     actual.messages.length !== expected.messages.length
   ) {
     throw new StorageVerifyError(

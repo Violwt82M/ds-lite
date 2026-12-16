@@ -1,6 +1,7 @@
 import { openDB, type IDBPDatabase } from 'idb'
 import { create } from 'zustand'
 import { setStatusBarIconsDark, setThemeColor } from './nativeTheme.js'
+import { createIdbReconnector } from './storage.js'
 
 /**
  * 聊天背景：预设用 CSS 渐变（不占存储），自定义图片压缩后存 IndexedDB
@@ -53,13 +54,16 @@ const writeScopeIndex = (key: string, map: Record<string, true>) => {
 
 const PRESETS: readonly WallpaperPreset[] = ['none', 'paper', 'mist', 'dusk', 'custom']
 
-let database: Promise<IDBPDatabase> | null = null
-const open = () =>
-  (database ??= openDB(DB_NAME, 1, {
+const wallpaperIdb = createIdbReconnector<IDBPDatabase>((onInvalidated) =>
+  openDB(DB_NAME, 1, {
     upgrade(db) {
       db.createObjectStore(STORE)
     },
-  }))
+    terminated() {
+      onInvalidated()
+    },
+  })
+)
 
 /** 深色背景预设：顶栏与系统状态栏要换成浅色字 */
 const DARK_PRESETS: readonly WallpaperPreset[] = ['dusk']
@@ -204,8 +208,7 @@ const shrink = async (file: File): Promise<Blob> => {
 
 /** 保存已经裁好的背景图（框选对话框产出） */
 export const setCustomWallpaperBlob = async (blob: Blob): Promise<void> => {
-  const db = await open()
-  await db.put(STORE, blob, IMAGE_KEY)
+  await wallpaperIdb.run((db) => db.put(STORE, blob, IMAGE_KEY))
   setObjectUrl(blob)
   const dark = await measureDark(blob)
   useWallpaper.setState({ dark })
@@ -237,8 +240,7 @@ export const loadWallpaper = async (): Promise<void> => {
     return
   }
   try {
-    const db = await open()
-    const blob = (await db.get(STORE, IMAGE_KEY)) as Blob | undefined
+    const blob = (await wallpaperIdb.run((db) => db.get(STORE, IMAGE_KEY))) as Blob | undefined
     if (blob) {
       setObjectUrl(blob)
       useWallpaper.setState({ dark: await measureDark(blob) })
@@ -267,8 +269,7 @@ const resolveOverride = async (): Promise<void> => {
     return
   }
   try {
-    const db = await open()
-    const blob = (await db.get(STORE, key)) as Blob | undefined
+    const blob = (await wallpaperIdb.run((db) => db.get(STORE, key))) as Blob | undefined
     if (seq !== overrideSeq) {
       return
     }
@@ -308,8 +309,7 @@ export const setScopedWallpaperBlob = async (
   id: string,
   blob: Blob
 ): Promise<void> => {
-  const db = await open()
-  await db.put(STORE, blob, scopedImageKey(scope, id))
+  await wallpaperIdb.run((db) => db.put(STORE, blob, scopedImageKey(scope, id)))
   if (scope === 'session') {
     const next = { ...useWallpaper.getState().sessionWallpapers, [id]: true as const }
     useWallpaper.setState({ sessionWallpapers: next })
@@ -325,8 +325,7 @@ export const setScopedWallpaperBlob = async (
 /** 清除单会话或角色卡专属背景（自动回退到下一优先级） */
 export const clearScopedWallpaper = async (scope: WallpaperScope, id: string): Promise<void> => {
   try {
-    const db = await open()
-    await db.delete(STORE, scopedImageKey(scope, id))
+    await wallpaperIdb.run((db) => db.delete(STORE, scopedImageKey(scope, id)))
   } catch {
     // 忽略删除异常
   }

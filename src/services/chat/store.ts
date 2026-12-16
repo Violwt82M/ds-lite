@@ -85,7 +85,7 @@ import {
   wantsExtendedRequest,
 } from './request.js'
 import { createChatRuntime } from './runtime.js'
-import { runTwoStepSearch } from './twoStepSearch.js'
+import { formatTwoStepTailNote, runTwoStepSearch } from './twoStepSearch.js'
 import {
   appendUserTailNotes,
   applyEvent,
@@ -170,6 +170,7 @@ const {
   streamFlushes,
   sessionLoads,
   saveAttempts,
+  savedRecordRefs,
   persistQueues,
   compactionTasks,
   memoryControllers,
@@ -180,8 +181,8 @@ const {
  * 以前只记 true，条幅永远是同一句话，用户点「重试」看不到任何变化（0.9.51 用户反馈）。
  */
 export type SessionSaveFailure = {
-  /** quota：本机空间不足；other：其余写入失败（浏览器/WebView 偶发拒绝写库） */
-  kind: 'quota' | 'other'
+  /** quota：本机空间不足；connection：浏览器存储连接中断（如 Safari 切后台断连）；other：其余写入失败 */
+  kind: 'quota' | 'connection' | 'other'
   /** 原始错误，只进控制台和「技术详情」，不当主文案 */
   message: string
   /** 累计失败次数：手动重试后数字会变，点击就有反馈 */
@@ -344,6 +345,7 @@ const stopAutoRetry = () => {
 
 /** 清掉某条会话的保存失败提示；全部清空时条幅消失 */
 const clearSaveFailure = (sessionId: string) => {
+  savedRecordRefs.delete(sessionId)
   if (!Object.hasOwn(get().sessionSaveErrors, sessionId)) {
     return
   }
@@ -408,7 +410,9 @@ const markSaveFailure = (
  */
 const persist = (sessionId: string): Promise<void> => {
   const prev = persistQueues.get(sessionId) ?? Promise.resolve()
-  const next = prev.then(() => persistOnce(sessionId))
+  const run = () => persistOnce(sessionId)
+  // 无论前一次是否意外 reject，后续写盘任务都必须继续执行，避免单次异常卡死整条会话队列
+  const next = prev.then(run, run)
   persistQueues.set(sessionId, next)
   void next.finally(() => {
     if (persistQueues.get(sessionId) === next) {
@@ -434,15 +438,21 @@ const persistOnce = (sessionId: string): Promise<void> => {
   const attempt = ++runtime.saveAttemptSequence
   saveAttempts.set(sessionId, attempt)
   const isLatest = () => epoch === runtime.historyEpoch && saveAttempts.get(sessionId) === attempt
-  // 正文已落库、只差附件时，重试跳过整条会话序列化，只补写附件
-  const skipRecord = get().sessionSaveErrors[sessionId]?.recordSaved === true && files.length > 0
+  // 仅当「本次待落盘的会话对象引用」与上次已落盘的正文完全一致时，重试才跳过正文、只补写附件；
+  // 否则（比如附件失败后用户又发了新一轮消息）必须照常保存最新正文。
+  const skipRecord =
+    get().sessionSaveErrors[sessionId]?.recordSaved === true &&
+    savedRecordRefs.get(sessionId) === session &&
+    files.length > 0
   return (async () => {
     if (!skipRecord) {
       try {
         await db.saveSessionRecord(session)
+        savedRecordRefs.set(sessionId, session)
       } catch (error) {
         db.reportStorageError('save session')(error)
         if (isLatest() && getSession(sessionId)) {
+          savedRecordRefs.delete(sessionId)
           markSaveFailure(sessionId, error, { recordSaved: false, filesPending: files.length })
         }
         return
@@ -553,6 +563,10 @@ export const retrySaveSessions = (options: { silent?: boolean } = {}): Promise<b
   if (targets.size === 0) {
     return Promise.resolve(Object.keys(get().sessionSaveErrors).length === 0)
   }
+  if (Object.values(get().sessionSaveErrors).some((failure) => failure.kind === 'connection')) {
+    // 浏览器（特别是 Safari 切后台后）断连时，先强制销毁旧连接句柄再重建，避免重试复用死连接
+    db.resetConnection()
+  }
   if (!options.silent) {
     runtime.autoRetryCount = 0
     set((state) => ({
@@ -607,6 +621,9 @@ export const bindChatPersistence = () => {
     }
     // 用户可能刚去清理了空间或切走又回来：自动再补一次，别让条幅一直挂着
     if (Object.keys(get().sessionSaveErrors).length > 0) {
+      if (Object.values(get().sessionSaveErrors).some((failure) => failure.kind === 'connection')) {
+        db.resetConnection()
+      }
       void retrySaveSessions({ silent: true })
     }
   }
@@ -823,6 +840,7 @@ export const replaceHistory = async (
     unsavedSessions.clear()
     pendingFiles.clear()
     saveAttempts.clear()
+    savedRecordRefs.clear()
     stopAutoRetry()
     clearAllDrafts()
     set({
@@ -932,6 +950,7 @@ const removeSessionData = async (id: string): Promise<boolean> => {
     unsavedSessions.delete(id)
     pendingFiles.delete(id)
     saveAttempts.delete(id)
+    savedRecordRefs.delete(id)
     clearDraft(id)
     set((state) => ({
       sessions: state.sessions.filter((session) => session.id !== id),
@@ -1221,8 +1240,19 @@ export const editAssistantReply = (
   return true
 }
 
-/** 编辑提问后新增同父版本，保留原文件；旧问题的所有回答与后续对话仍可切回。 */
-export const editMessage = (sessionId: string, messageId: string, content: string): boolean => {
+/** 编辑用户消息时提交的附件条目：保留的旧附件不带 blob，新上传的附件附带 blob 以便落盘保存原件。 */
+export type EditedAttachment = FileAttachment & { blob?: Blob }
+
+/**
+ * 编辑提问后新增同父版本，支持增删图片与文件附件；
+ * 旧问题及其原附件、回答与后续对话仍完整保留在历史分支里，可随时切回。
+ */
+export const editMessage = (
+  sessionId: string,
+  messageId: string,
+  content: string,
+  attachments?: EditedAttachment[]
+): boolean => {
   if (get().importingHistory || deletingSessions.has(sessionId)) {
     return false
   }
@@ -1234,22 +1264,60 @@ export const editMessage = (sessionId: string, messageId: string, content: strin
   const index = path.findIndex((message) => message.id === messageId)
   const previous = path[index]
   const text = content.trim()
-  if (previous?.role !== 'user' || (!text && previous.files.length === 0)) {
+  const nextFiles: FileAttachment[] =
+    attachments === undefined
+      ? previous?.role === 'user'
+        ? previous.files
+        : []
+      : attachments.map(
+          ({ id, serverId, name, size, isImage, mimeType, truncated, tokens, extracted, displayName }) => ({
+            id,
+            serverId,
+            name,
+            size,
+            isImage,
+            mimeType,
+            ...(truncated ? { truncated } : {}),
+            ...(typeof tokens === 'number' ? { tokens } : {}),
+            ...(extracted ? { extracted, displayName: displayName ?? name } : {}),
+          })
+        )
+  if (previous?.role !== 'user' || (!text && nextFiles.length === 0)) {
     return false
   }
+  const newBlobs: db.StoredFile[] =
+    attachments === undefined
+      ? []
+      : attachments.flatMap((file) => (file.blob ? [{ id: file.id, blob: file.blob }] : []))
+  const now = Date.now()
   const question: UserMessage = {
     id: createId(),
     role: 'user',
     content: text,
-    files: previous.files,
-    createdAt: Date.now(),
+    files: nextFiles,
+    createdAt: now,
   }
   const reply = createReply()
   updateSession(sessionId, (s) => ({
     ...appendBranch(s, path[index - 1]?.id ?? null, [question, reply]),
-    updatedAt: Date.now(),
+    updatedAt: now,
   }))
+  if (newBlobs.length > 0) {
+    pendingFiles.set(sessionId, [...(pendingFiles.get(sessionId) ?? []), ...newBlobs])
+  }
   persist(sessionId)
+  const sliced = attachments?.find((file) => file.blob && file.truncated)
+  if (sliced?.truncated) {
+    showToast({
+      key: 'attachmentTruncatedNotice',
+      params: {
+        name: sliced.name,
+        percent: truncatePercent(sliced.truncated.kept, sliced.truncated.total),
+        kept: formatCharCount(sliced.truncated.keptTokens),
+        total: formatCharCount(sliced.truncated.totalTokens),
+      },
+    })
+  }
   runReplyStream(sessionId, reply, { history: path.slice(0, index), question })
   return true
 }
@@ -1843,6 +1911,8 @@ const runCompaction = async (
       foldedRounds: memory.foldedRounds + foldedIds.length,
       updatedAt: now,
     }))
+    // 整理过程发出了多段 flash 请求，完成后立即刷新一次真实余额，减少“隔很久突然少钱”的延迟错觉
+    void import('../balance.js').then((module) => module.refreshBalance())
     // 自动整理是后台行为，留一条一次性提示并弹 toast 告知已自动备份原会话
     if (source === 'auto') {
       setMemoryNotice(sessionId, foldedIds.length)
@@ -1939,15 +2009,12 @@ export const addMemoryNote = (sessionId: string): string => {
   return id
 }
 
-/** 保存笔记；保存为空文本等同于删除 */
+/** 保存笔记；保存为空文本等同于删除；编辑已有笔记保留原来源，不把模型整理静默提权为高优手写设定 */
 export const saveMemoryNote = (sessionId: string, noteId: string, text: string) => {
   const trimmed = text.trim()
   updateMemory(sessionId, (memory) => {
-    // 用户改过的笔记标成手写：之后的自动整理不会把它删掉
     const notes = trimmed
-      ? memory.notes.map((note) =>
-          note.id === noteId ? { ...note, text: trimmed, source: 'manual' as const } : note
-        )
+      ? memory.notes.map((note) => (note.id === noteId ? { ...note, text: trimmed } : note))
       : memory.notes.filter((note) => note.id !== noteId)
     return { ...memory, notes, updatedAt: Date.now() }
   })
@@ -2325,8 +2392,10 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
   let standardForced = false
   /** 本轮为保住扩展能力裁剪了上下文：确认请求被接受后再提示，失败时别给误导信息 */
   let trimmedForExtended = false
-  /** 两步法联网搜索的结果摘要（重试补传文件时复用，避免重复搜索） */
+  /** 两步法联网搜索的结果摘要（仅在第一步实际调用工具时非空；重试补传文件时复用，避免重复搜索） */
   let twoStepSummary: string | null = null
+  /** 两步法第一步已执行完成（含第一步判断无需检索的情形，避免重复执行或误裁历史上下文） */
+  let twoStepRan = false
   /** 服务端实际报 400 user input too long 时补触发两步法搜索 */
   let forceTwoStep = false
   /** 撞上服务端 total size of image 上限时，本轮略去所有较早历史图片块（仅保留本轮图）自动重发 */
@@ -2382,6 +2451,7 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
           (activeSession ? getContextUsage(activeSession).usedTokens : 0) +
           estimateMessageTokens(prepared.question)
         const folded = activeSession ? getFoldedIds(activeSession) : undefined
+        const memorySection = renderMemorySection(activeSession?.memory, prefs.locale)
         const needsSearchTools =
           !usesOpenAiProtocol() &&
           !isPro &&
@@ -2389,14 +2459,14 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
 
         /**
          * 联网搜索「两步法」：
-         * 长上下文或携带大附件（超过扩展模式 32768 token 上限）时，先用精简上下文跑一次联网搜索
-         * 拿到最新资料，再把资料拼进完整上下文的标准模式（1M 上限）请求里，
-         * 彻底避免丢失历史对话和附件。
+         * 长上下文或携带大附件（超过扩展模式 32768 token 上限）时，先用结构化精简上下文跑一次联网搜索
+         * 拿到最新资料，再把资料紧贴本轮提问注入完整上下文的标准模式（1M 上限）请求里，
+         * 既保住历史对话、附件与前缀缓存，又避免搜索注意力被超长历史分散。
          */
         if (
           activeSession &&
           !standardForced &&
-          twoStepSummary === null &&
+          !twoStepRan &&
           (requestTokens > EXTENDED_INPUT_LIMIT_TOKENS || forceTwoStep) &&
           needsSearchTools
         ) {
@@ -2408,6 +2478,10 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
               question: prepared.question,
               latestReminder: latestReminder ?? '',
               search: initial.search ?? false,
+              thinking: initial.thinking ?? false,
+              folded,
+              memorySection,
+              locale: prefs.locale,
               signal: controller.signal,
               onToolBlock: (block) => {
                 receivedContent = true
@@ -2423,8 +2497,9 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
                 }
               },
             })
-            if (searchRes?.summary) {
-              twoStepSummary = searchRes.summary
+            if (searchRes !== null) {
+              twoStepRan = true
+              twoStepSummary = searchRes.usedTools && searchRes.summary ? searchRes.summary : null
             }
           } catch (step1Error) {
             if (controller.signal.aborted) {
@@ -2435,7 +2510,7 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
           }
         }
 
-        const useTwoStep = twoStepSummary !== null
+        const useTwoStep = twoStepRan
 
         /**
          * 若未走两步法（如仅严格审查，或第一步搜索失败降级），再尝试按原方案裁剪历史上下文。
@@ -2473,8 +2548,16 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
           // 超 200MB 自动略去较早老图；若仍撞服务端更严上限则略去全部历史图仅保留本轮图
           dropHistoryImages ? 0 : MAX_REQUEST_IMAGE_BYTES
         )
-        // 本轮临时尾部附注（具体时刻 + 单次篇幅覆盖）附在最后一条 user 消息末尾，不伤 system 前缀缓存。
+        // 本轮临时尾部附注（两步法联网检索资料 + 具体时刻 + 单次篇幅覆盖）附在最后一条 user 消息末尾：
+        // 1) 检索资料紧贴本轮提问，避免长上下文下被 system 顶部稀释注意力；
+        // 2) 不修改 system，100% 保住长对话历史的前缀缓存。
         const tailNotes: string[] = []
+        if (twoStepSummary) {
+          const searchNote = formatTwoStepTailNote(twoStepSummary, prefs.locale)
+          if (searchNote) {
+            tailNotes.push(searchNote)
+          }
+        }
         if (prefs.sendClockTime) {
           const clock = (latestReminder ? extractClockTime(latestReminder) : null) ?? formatClockTime()
           tailNotes.push(prefs.locale === 'en-US' ? `[Clock: ${clock}]` : `[环境时钟: ${clock}]`)
@@ -2487,7 +2570,7 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
         // 全在 buildRequest 里统一判定，别再往这里加字段。
         const systemRaw = buildSystemPrompt(
           SYSTEM_PROMPT,
-          renderMemorySection(activeSession?.memory, prefs.locale),
+          memorySection,
           (() => {
             const entry = resolveSessionPersona(sessionId).entry
             return entry === null
@@ -2518,14 +2601,11 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
         }
         const systemBase =
           systemExtra.length > 0 ? `${systemRaw}\n\n${systemExtra.join('\n\n')}` : systemRaw
-        const systemWithSearch = useTwoStep
-          ? `${systemBase}\n\n【本轮联网搜索参考资料】\n${twoStepSummary}\n请结合以上最新检索资料、完整历史上下文与附件内容回答用户问题。`
-          : systemBase
         // v4 pro 不支持 latest_reminder 消息：仅把稳定日期与星期并入 system（一天只变一次，保住前缀缓存）
         const system =
           isPro && latestReminder
-            ? `${systemWithSearch}\n\n【当前日期】${stripClockTime(latestReminder)}`
-            : systemWithSearch
+            ? `${systemBase}\n\n【当前日期】${stripClockTime(latestReminder)}`
+            : systemBase
         const built = buildRequest({
           model,
           system,
@@ -2617,7 +2697,7 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
         ) {
           if (
             !forceTwoStep &&
-            twoStepSummary === null &&
+            !twoStepRan &&
             !usesOpenAiProtocol() &&
             !isPro &&
             ((initial.search ?? false) || URL_PATTERN.test(request.question.content))

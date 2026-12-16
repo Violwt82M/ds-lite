@@ -78,11 +78,26 @@ body.change-theme *::after {
 
 @media not all and (min-width: 768px) {
   html,
-  body,
   #root {
     height: 100%;
     overflow: hidden;
     overscroll-behavior-y: none;
+  }
+
+  /* body 上挂了字号缩放 zoom：若用纯 100% + overflow:hidden，部分内核会把 body 裁成 90% 屏高，切掉底部「设置」按钮；
+     回退值用 100vh/100dvh 而非 100%，保证在「100dvh 不受 zoom 缩放」的 WebKit 内核下 body 也保持整屏高度 */
+  body {
+    height: var(--app-vh, 100vh);
+    overflow: hidden;
+    overscroll-behavior-y: none;
+  }
+}
+
+@supports (height: 100dvh) {
+  @media not all and (min-width: 768px) {
+    body {
+      height: var(--app-dvh, 100dvh);
+    }
   }
 }
 

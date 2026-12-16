@@ -71,18 +71,18 @@ const upload = (attachment: DraftAttachment, apiKey: string) => {
   ).catch(() => {})
 }
 
-/** 整批校验通过后才创建预览和开始上传。 */
-export const addDraftFiles = async (
-  sessionId: string | null,
+/** 校验、预处理（图片高清压缩 / 文档截断或抽取）并启动上传；供输入框草稿与消息编辑共用。 */
+export const prepareAndUploadAttachments = async (
   files: File[],
+  currentCount: number,
   apiKey: string
-): Promise<TranslationMessage | null> => {
+): Promise<{ added: DraftAttachment[]; error: TranslationMessage | null }> => {
   if (files.length === 0) {
-    return null
+    return { added: [], error: null }
   }
-  const error = validateFiles(files, getDraft(sessionId).attachments.length)
+  const error = validateFiles(files, currentCount)
   if (error) {
-    return error
+    return { added: [], error }
   }
   // 纯文本类超过单份文档预算时本地截断；图片自动高清压缩（长边 ≤ 1920px），避免撞服务端 total size of image 上限
   const budget = useSettings.getState().documentBudget
@@ -111,8 +111,30 @@ export const addDraftFiles = async (
       }
     }
   )
-  updateDraft(sessionId, (draft) => ({ ...draft, attachments: [...draft.attachments, ...added] }))
   added.forEach((attachment) => upload(attachment, apiKey))
+  return { added, error: null }
+}
+
+/** 供消息编辑等场景重传单个临时附件。 */
+export const retryUploadDraftAttachment = (attachment: DraftAttachment, apiKey: string) => {
+  upload(attachment, apiKey)
+}
+
+/** 整批校验通过后才创建预览和开始上传。 */
+export const addDraftFiles = async (
+  sessionId: string | null,
+  files: File[],
+  apiKey: string
+): Promise<TranslationMessage | null> => {
+  const { added, error } = await prepareAndUploadAttachments(
+    files,
+    getDraft(sessionId).attachments.length,
+    apiKey
+  )
+  if (error || added.length === 0) {
+    return error
+  }
+  updateDraft(sessionId, (draft) => ({ ...draft, attachments: [...draft.attachments, ...added] }))
   return null
 }
 
@@ -127,14 +149,13 @@ export const retryDraftAttachment = (
   }
 }
 
-/** 发送按钮和实际提交共用规则：有内容，且全部附件已上传成功。 */
-export const prepareDraftMessage = (draft: Draft, tasks: Record<string, UploadTask>) => {
-  const text = draft.text.trim()
-  if (!text && draft.attachments.length === 0) {
-    return null
-  }
+/** 把一组临时附件转成可落盘/可发送的已上传附件；任一尚未上传完成则返回 null。 */
+export const toUploadedAttachments = (
+  attachments: DraftAttachment[],
+  tasks: Record<string, UploadTask>
+): (FileAttachment & { serverId: string; blob: Blob })[] | null => {
   const files: (FileAttachment & { serverId: string; blob: Blob })[] = []
-  for (const attachment of draft.attachments) {
+  for (const attachment of attachments) {
     const task = tasks[attachment.id]
     if (task?.status !== 'done' || !task.serverId) {
       return null
@@ -154,10 +175,23 @@ export const prepareDraftMessage = (draft: Draft, tasks: Record<string, UploadTa
         : {}),
     })
   }
+  return files
+}
+
+/** 发送按钮和实际提交共用规则：有内容，且全部附件已上传成功。 */
+export const prepareDraftMessage = (draft: Draft, tasks: Record<string, UploadTask>) => {
+  const text = draft.text.trim()
+  if (!text && draft.attachments.length === 0) {
+    return null
+  }
+  const files = toUploadedAttachments(draft.attachments, tasks)
+  if (!files) {
+    return null
+  }
   return { text, files }
 }
 
-const releaseAttachment = (attachment: DraftAttachment, cancel: boolean) => {
+export const releaseDraftAttachment = (attachment: DraftAttachment, cancel: boolean) => {
   if (cancel) {
     cancelUpload(attachment.id)
   }
@@ -165,6 +199,8 @@ const releaseAttachment = (attachment: DraftAttachment, cancel: boolean) => {
     URL.revokeObjectURL(attachment.previewUrl)
   }
 }
+
+const releaseAttachment = releaseDraftAttachment
 
 export const removeDraftAttachment = (sessionId: string | null, attachmentId: string) => {
   const attachment = getDraft(sessionId).attachments.find((item) => item.id === attachmentId)

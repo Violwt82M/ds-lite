@@ -9,11 +9,14 @@ export const zh = {
   sessionListLoadFailed: '对话列表加载失败，请重试',
   sessionLoadFailed: '对话加载失败，请重试',
   sessionSaveFailedQuota: '本机存储空间不足，这条对话没能保存',
+  sessionSaveFailedConnection: '浏览器存储连接中断，这条对话暂时没能保存',
   sessionSaveFailedStorage: '写入本机存储失败，这条对话没能保存',
   sessionSaveFilesFailed: '对话已保存，但有 {count} 个附件没能写进本机',
   sessionSaveFailedMulti: '{count} 个对话或附件还没保存到本机',
   sessionSaveFailedQuotaHint:
     '清理手机空间，或删掉不需要的对话后再点重试；保存成功前别关这个页面。',
+  sessionSaveFailedConnectionHint:
+    '常见于切到后台后被系统暂停存储服务。请点重试重新连接；若反复失败，请先复制重要内容再刷新页面恢复。',
   sessionSaveFailedStorageHint:
     '点重试再写一次；反复失败请把这条提示里的错误信息发给开发者。保存成功前别关这个页面。',
   sessionSaveFailedAttempts: '已失败 {count} 次',

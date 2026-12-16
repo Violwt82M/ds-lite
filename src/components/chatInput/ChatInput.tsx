@@ -20,6 +20,7 @@ import {
   type ThinkingEffort,
 } from '../../services/settings.js'
 import { useIsMobile } from '../../app/viewport.js'
+import { rectToBodyCssCoords, viewportToBodyCssSize } from '../../app/zoomMetrics.js'
 import { usesOpenAiProtocol } from '../../services/api/protocol.js'
 import { sendMessage, stopReply, useChatStore } from '../../services/chat/store.js'
 import {
@@ -125,11 +126,13 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   const effortFloatingRef = useRef<HTMLDivElement>(null)
 
   const openEffortMenu = () => {
-    const rect = effortAnchorRef.current?.getBoundingClientRect()
-    if (rect) {
+    const rawRect = effortAnchorRef.current?.getBoundingClientRect()
+    if (rawRect) {
+      const rect = rectToBodyCssCoords(rawRect)
+      const viewport = viewportToBodyCssSize(window.innerWidth, window.innerHeight)
       setEffortAnchorBox({
-        left: Math.max(8, Math.min(rect.left, window.innerWidth - 200)),
-        bottom: Math.max(8, window.innerHeight - rect.top + 8),
+        left: Math.max(8, Math.min(rect.left, viewport.width - 200)),
+        bottom: Math.max(8, viewport.height - rect.top + 8),
       })
     }
     setEffortOpen((open) => !open)

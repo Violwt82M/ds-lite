@@ -1,11 +1,11 @@
 import clsx from 'clsx'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { truncatePercent } from '../../utils/safeText.js'
 import { useTranslate } from '../../i18n/index.js'
 import { useUploads } from '../../services/attachments.js'
 import { loadFile } from '../../services/chat/db.js'
 import type { FileAttachment } from '../../services/chat/types.js'
-import { IconPhotoErrorFill20, IconRefreshOutline16 } from '../base/icons.js'
+import { IconCloseFill14, IconPhotoErrorFill20, IconRefreshOutline16 } from '../base/icons.js'
 import { Tooltip } from '../base/Tooltip.js'
 import { FileCard } from '../files/FileCard.js'
 import { ImageViewer } from './ImageViewer.js'
@@ -52,10 +52,13 @@ const useUploadState = (file: FileAttachment) =>
 export const MessageFile = ({
   file,
   onRetry,
+  onRemove,
 }: {
   file: FileAttachment
   /** 本条消息补传失败且可重试时提供 */
   onRetry: (() => void) | null
+  /** 编辑消息时提供：点击移除该附件（仅从新版本移除，不删旧分支原件） */
+  onRemove?: () => void
 }) => {
   const t = useTranslate()
   const url = useFileUrl(file.id)
@@ -68,6 +71,23 @@ export const MessageFile = ({
   const errorText = failed ? t(upload.error.key, upload.error.params) : undefined
 
   const retry = retryable ? onRetry : null
+
+  const wrapRemovable = (node: ReactNode) =>
+    onRemove ? (
+      <div className={styles.removableWrap}>
+        {node}
+        <button
+          type="button"
+          className={styles.removeBtn}
+          aria-label={t('delete')}
+          onClick={onRemove}
+        >
+          <IconCloseFill14 />
+        </button>
+      </div>
+    ) : (
+      node
+    )
 
   if (file.isImage && url !== null) {
     const preview = url ? (
@@ -82,7 +102,7 @@ export const MessageFile = ({
 
     // 上传中：本地原件已在 IndexedDB，先垫在蒙层下显示，避免只有一块灰色占位
     if (uploading) {
-      return (
+      return wrapRemovable(
         <div className={clsx(styles.image, styles.imageThumb)} title={file.name}>
           {preview}
           <div className={styles.overlay}>
@@ -100,7 +120,7 @@ export const MessageFile = ({
 
     // 上传失败不可重试：保留缩略图，底部渐变显示原因
     if (failed && !retry) {
-      return (
+      return wrapRemovable(
         <div
           className={clsx(styles.image, styles.imageThumb)}
           title={errorText}
@@ -119,7 +139,7 @@ export const MessageFile = ({
     // 上传失败可重试：缩略图 + 红色描边 + 蒙层重试图标，原因在底部
     if (failed && retry) {
       const retryLabel = t('uploadRetry', { message: errorText ?? t('uploadFileStatusFailed') })
-      return (
+      return wrapRemovable(
         <Tooltip content={retryLabel}>
           <button
             type="button"
@@ -140,22 +160,24 @@ export const MessageFile = ({
     // 正常态：点开应用内预览（等比缩放铺满屏幕），不再跳系统看图
     return url ? (
       <>
-        <button
-          type="button"
-          className={clsx(styles.image, styles.imageThumb)}
-          title={file.name}
-          aria-label={file.name}
-          onClick={() => setViewerOpen(true)}
-        >
-          {preview}
-        </button>
+        {wrapRemovable(
+          <button
+            type="button"
+            className={clsx(styles.image, styles.imageThumb)}
+            title={file.name}
+            aria-label={file.name}
+            onClick={() => setViewerOpen(true)}
+          >
+            {preview}
+          </button>
+        )}
         {viewerOpen ? (
           <ImageViewer url={url} name={file.name} onClose={() => setViewerOpen(false)} />
         ) : null}
       </>
     ) : (
       // 原件还没加载出来（极短暂）
-      <div className={styles.image} />
+      wrapRemovable(<div className={styles.image} />)
     )
   }
 
@@ -175,6 +197,7 @@ export const MessageFile = ({
       status={uploading ? 'uploading' : failed ? 'error' : 'done'}
       error={errorText}
       onRetry={retry ?? undefined}
+      onRemove={onRemove}
       onOpen={url && !upload ? () => window.open(url, '_blank', 'noreferrer') : undefined}
     />
   )

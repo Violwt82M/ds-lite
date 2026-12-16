@@ -21,6 +21,7 @@ export const SaveErrorBanner = () => {
   }
   const latest = list.reduce((newest, failure) => (failure.at > newest.at ? failure : newest))
   const quota = list.some((failure) => failure.kind === 'quota')
+  const connectionLost = !quota && list.some((failure) => failure.kind === 'connection')
   const attempts = list.reduce((max, failure) => Math.max(max, failure.attempts), 0)
   const title =
     list.length > 1
@@ -29,8 +30,14 @@ export const SaveErrorBanner = () => {
         ? t('sessionSaveFilesFailed', { count: latest.filesPending })
         : quota
           ? t('sessionSaveFailedQuota')
-          : t('sessionSaveFailedStorage')
-  const action = quota ? t('sessionSaveFailedQuotaHint') : t('sessionSaveFailedStorageHint')
+          : connectionLost
+            ? t('sessionSaveFailedConnection')
+            : t('sessionSaveFailedStorage')
+  const action = quota
+    ? t('sessionSaveFailedQuotaHint')
+    : connectionLost
+      ? t('sessionSaveFailedConnectionHint')
+      : t('sessionSaveFailedStorageHint')
   // 非空间不足的失败把原始错误带出来，用户反馈时能直接抄给开发者；配额类原文（QuotaExceededError）没信息量
   const detail = quota ? '' : latest.message
   const retry = async () => {

@@ -1,6 +1,7 @@
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem'
 import { openDB, type IDBPDatabase } from 'idb'
 import { platform } from '../platform.js'
+import { createIdbReconnector } from '../storage.js'
 import type { PersonaEntry } from './store.js'
 
 const NATIVE_DIR = 'ds-lite'
@@ -14,16 +15,18 @@ export type PersonaPersistence = {
   saveCards: (cards: PersonaEntry[]) => Promise<void>
 }
 
-let idbPromise: Promise<IDBPDatabase> | null = null
-
-const openPersonaDb = (): Promise<IDBPDatabase> =>
-  (idbPromise ??= openDB(IDB_NAME, 1, {
+const personaIdb = createIdbReconnector<IDBPDatabase>((onInvalidated) =>
+  openDB(IDB_NAME, 1, {
     upgrade(db) {
       if (!db.objectStoreNames.contains(IDB_STORE)) {
         db.createObjectStore(IDB_STORE)
       }
     },
-  }))
+    terminated() {
+      onInvalidated()
+    },
+  })
+)
 
 let nativeWriteSeq = 0
 
@@ -65,8 +68,7 @@ const loadIdbCards = async (): Promise<PersonaEntry[] | null> => {
     return null
   }
   try {
-    const db = await openPersonaDb()
-    const value = (await db.get(IDB_STORE, IDB_KEY)) as unknown
+    const value = (await personaIdb.run((db) => db.get(IDB_STORE, IDB_KEY))) as unknown
     return Array.isArray(value) ? (value as PersonaEntry[]) : null
   } catch {
     return null
@@ -77,8 +79,7 @@ const saveIdbCards = async (cards: PersonaEntry[]): Promise<void> => {
   if (typeof indexedDB === 'undefined') {
     return
   }
-  const db = await openPersonaDb()
-  await db.put(IDB_STORE, cards, IDB_KEY)
+  await personaIdb.run((db) => db.put(IDB_STORE, cards, IDB_KEY))
 }
 
 const defaultPersistence: PersonaPersistence = {

@@ -777,8 +777,9 @@ export const parseMemoryNotes = (raw: string, limit: number = MAX_OUTPUT_NOTES):
 /**
  * 覆盖式重写笔记：模型这次输出的就是一整份最新笔记，旧笔记被整体替换，
  * 因此不会越整理越多、也不会出现「旧说法 + （更正）」并存的矛盾。
- * 例外：用户手写/手改的笔记（source 为 manual）代表用户自己的想法，
- * 模型漏掉时会补回去，避免被模型悄悄删掉。
+ * 例外：用户主动新建的手写笔记（source 为 manual）与「AI 记录」（summary）会原样保留，
+ * 避免被模型覆盖；用户直接修改自动整理笔记（auto）时保留其 auto 来源，不静默提权，
+ * 下次整理会以用户修改后的文本作为已有记忆自然合并。
  */
 export const rewriteNotes = (
   memory: SessionMemory | undefined,

@@ -11,11 +11,14 @@ export const en = {
   sessionListLoadFailed: 'Unable to load the chat list. Please try again.',
   sessionLoadFailed: 'Unable to load this chat. Please try again.',
   sessionSaveFailedQuota: 'Not enough storage on this device, so this chat was not saved.',
+  sessionSaveFailedConnection: 'Browser storage connection was interrupted, so this chat could not be saved yet.',
   sessionSaveFailedStorage: 'Writing to local storage failed, so this chat was not saved.',
   sessionSaveFilesFailed: 'Chat saved, but {count} attachment(s) could not be written to this device.',
   sessionSaveFailedMulti: '{count} chats or attachments are not saved on this device yet.',
   sessionSaveFailedQuotaHint:
     'Free up space or delete chats you no longer need, then retry. Keep this page open until saving succeeds.',
+  sessionSaveFailedConnectionHint:
+    'This often happens after returning from the background. Tap Retry to reconnect; if it keeps failing, copy important text first and refresh the page.',
   sessionSaveFailedStorageHint:
     'Retry once more; if it keeps failing, send the error text in this message to the developer. Keep this page open until saving succeeds.',
   sessionSaveFailedAttempts: 'Failed {count} times',

@@ -108,6 +108,31 @@ button.image {
   animation: spin 0.8s linear infinite;
 }
 
+.removableWrap {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.removeBtn {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  color: var(--dsw-alias-label-primary-inverted);
+  background-color: var(--dsw-alias-button-contrast-fill);
+  filter: drop-shadow(0 0 0.5px rgba(0, 0, 0, 0.2));
+  cursor: pointer;
+}
+
 @keyframes spin {
   to {
     transform: rotate(360deg);

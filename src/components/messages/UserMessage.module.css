@@ -206,6 +206,21 @@
   overflow: hidden;
 }
 
+.editorAttachments {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px 4px;
+  --message-file-image-size: 64px;
+}
+
+.editorKeptFiles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
 .textarea {
   display: block;
   width: 100%;
@@ -225,7 +240,15 @@
 
 .editorActions {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
   margin: 6px 10px 10px;
+}
+
+.editorAttachBtns,
+.editorSubmitBtns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
