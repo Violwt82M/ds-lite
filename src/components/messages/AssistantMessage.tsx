@@ -40,6 +40,7 @@ import {
   type MessageVersions,
   type SelectMessageVersion,
 } from './BranchSwitcher.js'
+import { syncTextareaHeight } from './textareaAutoHeight.js'
 import styles from './AssistantMessage.module.css'
 
 const TOP_UP_URL = 'https://platform.deepseek.com/top_up'
@@ -90,6 +91,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const lastDraftLengthRef = useRef<number | undefined>(undefined)
   const compositionEndAtRef = useRef(0)
   // 只有已完成、不在流式输出、且有正文的回答可以编辑（拒答模板不参与）
   const canEdit = !streaming && message.status === 'done' && !!answer?.text && !refused
@@ -104,12 +106,14 @@ export const AssistantMessage = memo(function AssistantMessage({
     return undefined
   }, [editing, message.id])
 
-  // 编辑框随内容高度自适应，超过上限后内部滚动（手机上不会撑破气泡）
+  // 编辑框随内容高度自适应，超过上限后内部滚动（防跳动：上限继续输入不置 auto 重置 scrollTop）
   useLayoutEffect(() => {
     const textarea = textareaRef.current
     if (editing && textarea) {
-      textarea.style.height = 'auto'
-      textarea.style.height = `${Math.min(textarea.scrollHeight, 360)}px`
+      syncTextareaHeight(textarea, 360, lastDraftLengthRef.current)
+      lastDraftLengthRef.current = draft.length
+    } else {
+      lastDraftLengthRef.current = undefined
     }
   }, [editing, draft])
 

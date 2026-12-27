@@ -212,3 +212,31 @@
   line-height: 1.6;
   cursor: pointer;
 }
+
+.confirmActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.confirmDanger,
+.confirmCancel {
+  padding: 2px 8px;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.confirmDanger {
+  border: 1px solid #e5484d;
+  background: #e5484d;
+  color: #fff;
+}
+
+.confirmCancel {
+  border: 1px solid var(--ds-border, rgba(128, 128, 128, 0.3));
+  background: transparent;
+  color: inherit;
+}

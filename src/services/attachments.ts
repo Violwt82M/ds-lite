@@ -124,13 +124,16 @@ export type PreparedAttachment = {
 const sliceTextToFile = (name: string, text: string, budget: number): PreparedAttachment => {
   const totalTokens = estimateTextTokens(text)
   if (totalTokens <= budget) {
-    return { file: new File([text], name, { type: 'text/plain' }), tokens: totalTokens }
+    return {
+      file: new File([text], name, { type: 'text/plain;charset=utf-8' }),
+      tokens: totalTokens,
+    }
   }
   const charBudget = Math.max(1, Math.floor(text.length * (budget / totalTokens)))
   const kept = safeSlice(text, 0, findCut(text, charBudget))
   const keptTokens = estimateTextTokens(kept)
   return {
-    file: new File([kept], name, { type: 'text/plain' }),
+    file: new File([kept], name, { type: 'text/plain;charset=utf-8' }),
     truncated: { kept: kept.length, total: text.length, keptTokens, totalTokens },
     tokens: keptTokens,
   }
@@ -159,19 +162,27 @@ export const truncateTextFile = async (
   if (!isTextFile(file.name)) {
     return { file }
   }
-  const { text } = decodeTextBytes(new Uint8Array(await file.arrayBuffer()))
+  const { text, encoding } = decodeTextBytes(new Uint8Array(await file.arrayBuffer()))
   if (text === '') {
     return { file }
   }
   const totalTokens = estimateTextTokens(text)
   if (totalTokens <= budget) {
+    // 服务端对 UTF-16 文本容易报解析错误：未超预算也先转码为 UTF-8 再上传
+    if (encoding === 'utf-16le' || encoding === 'utf-16be') {
+      return {
+        file: new File([text], file.name, { type: 'text/plain;charset=utf-8' }),
+        tokens: totalTokens,
+        originalSize: file.size,
+      }
+    }
     return { file, tokens: totalTokens }
   }
   const charBudget = Math.max(1, Math.floor(text.length * (budget / totalTokens)))
   const kept = safeSlice(text, 0, findCut(text, charBudget))
   const keptTokens = estimateTextTokens(kept)
   return {
-    file: new File([kept], file.name, { type: 'text/plain' }),
+    file: new File([kept], file.name, { type: 'text/plain;charset=utf-8' }),
     truncated: { kept: kept.length, total: text.length, keptTokens, totalTokens },
     tokens: keptTokens,
     originalSize: file.size,

@@ -37,6 +37,7 @@ import {
 } from './BranchSwitcher.js'
 import { MessageFile } from './MessageFile.js'
 import { CopyButton } from './CopyButton.js'
+import { syncTextareaHeight } from './textareaAutoHeight.js'
 import styles from './UserMessage.module.css'
 
 export const UserMessage = memo(function UserMessage({
@@ -68,6 +69,7 @@ export const UserMessage = memo(function UserMessage({
   const [collapsed, setCollapsed] = useState(false)
   const isLongMessage = message.content.length > 300 || message.content.split('\n').length > 8
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const lastDraftLengthRef = useRef<number | undefined>(undefined)
   const photoInputRef = useRef<HTMLInputElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const compositionEndAtRef = useRef(0)
@@ -117,8 +119,10 @@ export const UserMessage = memo(function UserMessage({
   useLayoutEffect(() => {
     const textarea = textareaRef.current
     if (editing && textarea) {
-      textarea.style.height = 'auto'
-      textarea.style.height = `${Math.min(textarea.scrollHeight, 320)}px`
+      syncTextareaHeight(textarea, 320, lastDraftLengthRef.current)
+      lastDraftLengthRef.current = draft.length
+    } else {
+      lastDraftLengthRef.current = undefined
     }
   }, [editing, draft])
 

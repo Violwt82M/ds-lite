@@ -9,6 +9,7 @@ import {
   hasScopedWallpaper,
   setScopedWallpaperBlob,
 } from '../../services/wallpaper.js'
+import { flushPendingSaves } from '../../services/chat/store.js'
 import { toAvatarDataUrl } from '../../utils/image.js'
 import { ImageCropDialog } from '../base/ImageCropDialog.js'
 import { Button } from '../base/Button.js'
@@ -255,7 +256,14 @@ export const PersonaEditor = ({
           ) : (
             <div className={styles.avatarEmpty}>{(draft.name.trim() || '?').slice(0, 1)}</div>
           )}
-          <Button variant="outlined" size="s" onClick={() => avatarInputRef.current?.click()}>
+          <Button
+            variant="outlined"
+            size="s"
+            onClick={() => {
+              void flushPendingSaves()
+              avatarInputRef.current?.click()
+            }}
+          >
             {t('personaAvatarPick')}
           </Button>
           {avatar ? (
@@ -305,7 +313,14 @@ export const PersonaEditor = ({
           <span style={{ fontSize: 12, color: 'var(--dsw-alias-label-secondary)' }}>
             {hasBg ? '已绑定专属背景（低于单会话背景，高于全局背景）' : '未设置（默认跟随全局背景）'}
           </span>
-          <Button variant="outlined" size="s" onClick={() => bgInputRef.current?.click()}>
+          <Button
+            variant="outlined"
+            size="s"
+            onClick={() => {
+              void flushPendingSaves()
+              bgInputRef.current?.click()
+            }}
+          >
             {hasBg ? '更换背景' : '选择背景'}
           </Button>
           {hasBg ? (

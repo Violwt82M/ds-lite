@@ -121,8 +121,41 @@
   font-size: 13px;
 }
 
-/* 深度思考开启时温度被服务端固定为 1.0：滑杆置灰，明确「现在调了不生效」 */
-.rangeDisabled {
-  opacity: 0.4;
-  cursor: not-allowed;
+.confirmActions {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.confirmDanger,
+.confirmCancel {
+  padding: 2px 8px;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.confirmDanger {
+  border: 1px solid #e5484d;
+  background: #e5484d;
+  color: #fff;
+}
+
+.confirmCancel {
+  border: 1px solid var(--ds-border, rgba(128, 128, 128, 0.3));
+  background: transparent;
+  color: inherit;
+}
+
+/* 深度思考开启时的温度提示：滑杆不再锁死，用橙色醒目提醒「关掉深度思考后立即生效」 */
+.thinkingTempHint {
+  color: #c86a00;
+}
+
+:global([data-ds-dark-theme]) .thinkingTempHint,
+:global(body.dark) .thinkingTempHint {
+  color: #f5a623;
 }

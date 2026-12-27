@@ -226,11 +226,15 @@
   width: 100%;
   box-sizing: border-box;
   min-height: 44px;
-  max-height: 202px;
+  max-height: 320px;
   padding: 10px 16px;
   border: none;
   outline: none;
   resize: none;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  user-select: text;
+  -webkit-user-select: text;
   font: inherit;
   font-size: 16px;
   line-height: 24px;

@@ -2,13 +2,15 @@ import clsx from 'clsx'
 import { useEffect, useState, type ReactNode } from 'react'
 import { truncatePercent } from '../../utils/safeText.js'
 import { useTranslate } from '../../i18n/index.js'
-import { useUploads } from '../../services/attachments.js'
+import { isTextFile, useUploads } from '../../services/attachments.js'
 import { loadFile } from '../../services/chat/db.js'
+import { saveFile } from '../../services/export/saveFile.js'
 import type { FileAttachment } from '../../services/chat/types.js'
 import { IconCloseFill14, IconPhotoErrorFill20, IconRefreshOutline16 } from '../base/icons.js'
 import { Tooltip } from '../base/Tooltip.js'
 import { FileCard } from '../files/FileCard.js'
 import { ImageViewer } from './ImageViewer.js'
+import { TextFileViewer } from './TextFileViewer.js'
 import styles from './MessageFile.module.css'
 
 /** 原件从 IndexedDB 读出并生成本地地址；undefined 表示加载中，null 表示原件缺失。 */
@@ -64,6 +66,8 @@ export const MessageFile = ({
   const url = useFileUrl(file.id)
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
   const [viewerOpen, setViewerOpen] = useState(false)
+  const [textViewerOpen, setTextViewerOpen] = useState(false)
+  const canPreviewText = !file.isImage && (isTextFile(file.name) || file.extracted === true)
   const upload = useUploadState(file)
   const uploading = upload?.status === 'uploading'
   const failed = upload?.status === 'error'
@@ -181,24 +185,52 @@ export const MessageFile = ({
     )
   }
 
+  const openNonImageFile = () => {
+    if (canPreviewText) {
+      setTextViewerOpen(true)
+      return
+    }
+    if (!url) {
+      return
+    }
+    // 不传 noreferrer：避免 WebKit 隔离上下文拒绝加载 blob: 链接；被拦截时兜底走下载
+    const opened = window.open(url, '_blank')
+    if (!opened) {
+      void loadFile(file.id).then((blob) => {
+        if (blob) {
+          void saveFile(blob, file.displayName ?? file.name)
+        }
+      })
+    }
+  }
+
   return (
-    <FileCard
-      name={file.displayName ?? file.name}
-      size={file.size}
-      note={
-        file.truncated
-          ? t('attachmentTruncated', {
-              percent: truncatePercent(file.truncated.kept, file.truncated.total),
-            })
-          : file.extracted
-            ? t('attachmentExtracted')
-            : undefined
-      }
-      status={uploading ? 'uploading' : failed ? 'error' : 'done'}
-      error={errorText}
-      onRetry={retry ?? undefined}
-      onRemove={onRemove}
-      onOpen={url && !upload ? () => window.open(url, '_blank', 'noreferrer') : undefined}
-    />
+    <>
+      <FileCard
+        name={file.displayName ?? file.name}
+        size={file.size}
+        note={
+          file.truncated
+            ? t('attachmentTruncated', {
+                percent: truncatePercent(file.truncated.kept, file.truncated.total),
+              })
+            : file.extracted
+              ? t('attachmentExtracted')
+              : undefined
+        }
+        status={uploading ? 'uploading' : failed ? 'error' : 'done'}
+        error={errorText}
+        onRetry={retry ?? undefined}
+        onRemove={onRemove}
+        onOpen={(canPreviewText || url) && !upload ? openNonImageFile : undefined}
+      />
+      {textViewerOpen ? (
+        <TextFileViewer
+          fileId={file.id}
+          name={file.displayName ?? file.name}
+          onClose={() => setTextViewerOpen(false)}
+        />
+      ) : null}
+    </>
   )
 }

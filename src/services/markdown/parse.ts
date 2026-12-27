@@ -142,6 +142,11 @@ const groupInlineHtml = (node: Nodes): void => {
     const child = children[index]
     if (child.type === 'html') {
       const value = child.value.trim()
+      // <br> / <br/> 直接保留给渲染层转成换行，避免落入 OPEN_TAG 分支被当成落单标签吞掉
+      if (/^<br\s*\/?>$/i.test(value)) {
+        output.push(child)
+        continue
+      }
       const open = OPEN_TAG.exec(value)
       const tag = open ? open[1].toLowerCase() : ''
       if (open && INLINE_HTML_TAGS.has(tag)) {
@@ -281,10 +286,49 @@ const rewritePlainTextStrong = (segment: string): string => {
   return out
 }
 
+const hasUnescapedPipe = (line: string): boolean => {
+  for (let i = 0; i < line.length; i += 1) {
+    if (line[i] === '|') {
+      let backslashes = 0
+      for (let b = i - 1; b >= 0 && line[b] === '\\'; b -= 1) {
+        backslashes += 1
+      }
+      if (backslashes % 2 === 0) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
+const rewritePlainTextSegment = (segment: string, splitPipes: boolean): string => {
+  if (!splitPipes || !segment.includes('|')) {
+    return rewritePlainTextStrong(segment)
+  }
+  let out = ''
+  let start = 0
+  for (let i = 0; i < segment.length; i += 1) {
+    if (segment[i] === '|') {
+      let backslashes = 0
+      for (let b = i - 1; b >= start && segment[b] === '\\'; b -= 1) {
+        backslashes += 1
+      }
+      if (backslashes % 2 === 0) {
+        out += rewritePlainTextStrong(segment.slice(start, i))
+        out += '|'
+        start = i + 1
+      }
+    }
+  }
+  out += rewritePlainTextStrong(segment.slice(start))
+  return out
+}
+
 const preprocessInlineLine = (line: string): string => {
   if (!line.includes('**')) {
     return line
   }
+  const splitPipes = hasUnescapedPipe(line)
   let out = ''
   let i = 0
   let plainStart = 0
@@ -299,7 +343,7 @@ const preprocessInlineLine = (line: string): string => {
       const fence = '`'.repeat(ticks)
       const close = line.indexOf(fence, i + ticks)
       if (close !== -1) {
-        out += rewritePlainTextStrong(line.slice(plainStart, i))
+        out += rewritePlainTextSegment(line.slice(plainStart, i), splitPipes)
         out += line.slice(i, close + ticks)
         i = close + ticks
         plainStart = i
@@ -313,7 +357,7 @@ const preprocessInlineLine = (line: string): string => {
       const delim = line[i + 1] === '$' ? '$$' : '$'
       const close = line.indexOf(delim, i + delim.length)
       if (close !== -1) {
-        out += rewritePlainTextStrong(line.slice(plainStart, i))
+        out += rewritePlainTextSegment(line.slice(plainStart, i), splitPipes)
         out += line.slice(i, close + delim.length)
         i = close + delim.length
         plainStart = i
@@ -322,7 +366,7 @@ const preprocessInlineLine = (line: string): string => {
     }
     i += 1
   }
-  out += rewritePlainTextStrong(line.slice(plainStart))
+  out += rewritePlainTextSegment(line.slice(plainStart), splitPipes)
   return out
 }
 

@@ -254,7 +254,7 @@ export const QuickTransferModal = ({
       : 0
 
   return (
-    <Modal title="设备快传（多端同步）" className={styles.modal} closable onClose={onClose}>
+    <Modal title="设备快传（多端同步）" className={styles.modal} scrollable closable onClose={onClose}>
       <div className={styles.tabs} role="tablist">
         <button
           type="button"

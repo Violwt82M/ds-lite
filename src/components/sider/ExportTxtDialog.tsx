@@ -60,6 +60,7 @@ export const ExportTxtDialog = ({
   return (
     <Modal
       title={`导出当前对话（txt）`}
+      scrollable
       closable
       onClose={onClose}
       footer={

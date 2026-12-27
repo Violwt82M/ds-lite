@@ -20,6 +20,7 @@ import {
   type BubblePreset,
 } from '../../services/appearance.js'
 import { HIDDEN_FILE_INPUT_STYLE } from '../../utils/hiddenFileInput.js'
+import { flushPendingSaves } from '../../services/chat/store.js'
 import { toAvatarDataUrl } from '../../utils/image.js'
 import {
   setAiBubble,
@@ -233,7 +234,10 @@ export const AppearanceSetting = () => {
               variant="outlined"
               size="m"
               className={settingsStyles.cellButton}
-              onClick={() => fileRef.current?.click()}
+              onClick={() => {
+                void flushPendingSaves()
+                fileRef.current?.click()
+              }}
             >
               {t('userAvatarPick')}
             </Button>

@@ -162,13 +162,88 @@ export const requestPersistentStorage = (): void => {
 }
 
 /**
+ * 纯对账辅助：比较 `sessions` 主键与现有摘要集合，把缺失会话补回摘要表并合并返回。
+ * 抽离成可注入读写函数的形式，方便在 Node 环境下直接做单元测试。
+ */
+export const reconcileMissingSummaryIds = async <TSession extends { id: string; messages: unknown[] }, TSummary extends { id: string }>(
+  existing: TSummary[],
+  io: {
+    getSessionKeys: () => Promise<string[]>
+    getSession: (id: string) => Promise<TSession | undefined>
+    toSummary: (session: TSession) => TSummary
+    putSummaries: (items: TSummary[]) => Promise<void>
+    onError?: (stage: 'read' | 'write', error: unknown) => void
+  }
+): Promise<TSummary[]> => {
+  const known = new Set(existing.map((item) => item.id))
+  const sessionKeys = await io.getSessionKeys()
+  const missing = sessionKeys.filter((key) => !known.has(String(key)))
+  if (missing.length === 0) {
+    return existing
+  }
+  const repaired: TSummary[] = []
+  for (const key of missing) {
+    try {
+      const session = await io.getSession(String(key))
+      if (session && typeof session.id === 'string' && Array.isArray(session.messages)) {
+        repaired.push(io.toSummary(session))
+      }
+    } catch (error) {
+      io.onError?.('read', error)
+    }
+  }
+  if (repaired.length > 0) {
+    try {
+      await io.putSummaries(repaired)
+    } catch (error) {
+      io.onError?.('write', error)
+    }
+  }
+  return [...existing, ...repaired]
+}
+
+const reconcileIdbSummaries = async (
+  db: IDBPDatabase<ChatDB>,
+  existing: SessionSummary[]
+): Promise<SessionSummary[]> => {
+  const repairedStored: StoredSessionSummary[] = []
+  const merged = await reconcileMissingSummaryIds<Session, SessionSummary>(existing, {
+    getSessionKeys: async () => (await db.getAllKeys('sessions')).map(String),
+    getSession: (id) => db.get('sessions', id),
+    toSummary: (session) => {
+      const item = storedSummary(session)
+      repairedStored.push(item)
+      return toSessionSummary(item)
+    },
+    putSummaries: async () => {
+      if (repairedStored.length === 0) {
+        return
+      }
+      const tx = db.transaction('sessionSummaries', 'readwrite')
+      await Promise.all([...repairedStored.map((item) => tx.store.put(item)), tx.done])
+    },
+    onError: (stage, error) =>
+      reportStorageError(
+        stage === 'read'
+          ? 'repair session summary from sessions'
+          : 'persist repaired session summaries'
+      )(error),
+  })
+  return merged
+}
+
+/**
  * 读取会话列表。正常情况一次 getAll；只要有一条记录反序列化失败，getAll 会整体报错，
  * 列表就全空、界面显示「对话列表加载失败」——用户看到的就是「重启后会话全没了」。
  * 所以失败后退化成按 key 逐条读：坏的那条跳过，其它会话照常列出来。
+ * 无论走哪条分支，都会再与 sessions 正文表对账，把缺失的摘要反向自愈补回。
  */
 const idbLoadSessionSummaries = async (): Promise<SessionSummary[]> => {
   try {
-    return await withDB(async (db) => (await db.getAll('sessionSummaries')).map(toSessionSummary))
+    return await withDB(async (db) => {
+      const existing = (await db.getAll('sessionSummaries')).map(toSessionSummary)
+      return reconcileIdbSummaries(db, existing)
+    })
   } catch (error) {
     reportStorageError('read local sessions')(error)
   }
@@ -186,7 +261,7 @@ const idbLoadSessionSummaries = async (): Promise<SessionSummary[]> => {
         reportStorageError('read session summary')(error)
       }
     }
-    return summaries
+    return reconcileIdbSummaries(db, summaries)
   })
 }
 

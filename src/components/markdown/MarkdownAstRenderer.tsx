@@ -60,7 +60,8 @@ const List = memo(function List({ node, loading }: { node: ListNode; loading: bo
 })
 
 const Table = memo(function Table({ node }: { node: TableNode }) {
-  const columnCount = node.children[0]?.children.length
+  const columnCount = node.children[0]?.children.length ?? 0
+  const align = node.align ?? []
   return (
     <div className="markdown-table-wrapper">
       <table>
@@ -68,8 +69,12 @@ const Table = memo(function Table({ node }: { node: TableNode }) {
           <thead>
             <tr>
               {node.children[0].children.map((cell, cellIndex) => {
+                const cellAlign = align[cellIndex]
                 return (
-                  <th key={cellIndex}>
+                  <th
+                    key={cellIndex}
+                    style={cellAlign ? { textAlign: cellAlign } : undefined}
+                  >
                     <MarkdownPhrasingContent nodes={cell.children} />
                   </th>
                 )
@@ -81,17 +86,22 @@ const Table = memo(function Table({ node }: { node: TableNode }) {
           <tbody>
             {node.children.slice(1).map((row, rowIndex) => {
               const curColumnCount = row.children.length || 0
+              const padCount = Math.max(0, columnCount - curColumnCount)
               return (
                 <tr key={rowIndex}>
                   {row.children.map((cell, cellIndex) => {
+                    const cellAlign = align[cellIndex]
                     return (
-                      <td key={cellIndex}>
+                      <td
+                        key={cellIndex}
+                        style={cellAlign ? { textAlign: cellAlign } : undefined}
+                      >
                         <MarkdownPhrasingContent nodes={cell.children} />
                       </td>
                     )
                   })}
                   {/* 补齐到列数 */}
-                  {Array.from({ length: columnCount - curColumnCount }).map((_, idx) => (
+                  {Array.from({ length: padCount }).map((_, idx) => (
                     <td key={`ptd_${idx}`} />
                   ))}
                 </tr>

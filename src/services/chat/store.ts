@@ -595,24 +595,34 @@ export const retrySaveSessions = (options: { silent?: boolean } = {}): Promise<b
   return runtime.retryTask
 }
 
+/** 立即把尚未落盘的流式增量、未保存会话与搜索索引全部刷入本地存储（如选图拉起系统相册前调用）。 */
+export const flushPendingSaves = async (): Promise<void> => {
+  if (get().importingHistory) {
+    return
+  }
+  const tasks: Promise<unknown>[] = []
+  for (const [id, flush] of streamFlushes) {
+    flush()
+    tasks.push(persist(id))
+  }
+  for (const id of unsavedSessions) {
+    if (!streamFlushes.has(id)) {
+      tasks.push(persist(id))
+    }
+  }
+  for (const pending of persistQueues.values()) {
+    tasks.push(pending)
+  }
+  // 待写的搜索索引也落盘：不然刚聊完就关页面或被系统回收，下次搜不到最后一轮
+  flushSearchIndex()
+  await Promise.allSettled(tasks)
+}
+
 /** 离开前先合并尚未绘制的增量；隐藏期间浏览器可能暂停动画帧。 */
 export const bindChatPersistence = () => {
   db.requestPersistentStorage()
   const save = () => {
-    if (get().importingHistory) {
-      return
-    }
-    for (const [id, flush] of streamFlushes) {
-      flush()
-      persist(id)
-    }
-    for (const id of unsavedSessions) {
-      if (!streamFlushes.has(id)) {
-        persist(id)
-      }
-    }
-    // 待写的搜索索引也落盘：不然刚聊完就关页面，下次搜不到最后一轮
-    flushSearchIndex()
+    void flushPendingSaves()
   }
   const onVisibilityChange = () => {
     if (document.visibilityState === 'hidden') {
@@ -1219,18 +1229,20 @@ export const editAssistantReply = (
     return false
   }
   const parentId = path[index - 1]?.id ?? null
+  // 原样保留原回答的思考块（含 signature 与时间戳）和服务端工具/搜索块，仅替换正文块且避免重复正文
+  const preservedBlocks = target.blocks.filter((block) => block.type !== 'text')
   const edited: AssistantMessage = {
     id: createId(),
     role: 'assistant',
     createdAt: Date.now(),
     model: target.model,
-    thinking: false,
-    search: false,
+    thinking: target.thinking,
+    search: target.search,
     latestReminder: target.latestReminder,
     prefix: false,
     status: 'done',
     stopReason: 'end_turn',
-    blocks: [{ type: 'text', text }],
+    blocks: [...preservedBlocks, { type: 'text', text }],
   }
   updateSession(sessionId, (s) => ({
     ...appendBranch(s, parentId, [edited]),
@@ -2009,15 +2021,37 @@ export const addMemoryNote = (sessionId: string): string => {
   return id
 }
 
-/** 保存笔记；保存为空文本等同于删除；编辑已有笔记保留原来源，不把模型整理静默提权为高优手写设定 */
-export const saveMemoryNote = (sessionId: string, noteId: string, text: string) => {
+/** 保存笔记；保存为空文本等同于删除；未传 source 时保留原来源，传入时同步更新来源标签 */
+export const saveMemoryNote = (
+  sessionId: string,
+  noteId: string,
+  text: string,
+  source?: MemoryNote['source']
+) => {
   const trimmed = text.trim()
   updateMemory(sessionId, (memory) => {
     const notes = trimmed
-      ? memory.notes.map((note) => (note.id === noteId ? { ...note, text: trimmed } : note))
+      ? memory.notes.map((note) =>
+          note.id === noteId
+            ? { ...note, text: trimmed, ...(source !== undefined ? { source } : {}) }
+            : note
+        )
       : memory.notes.filter((note) => note.id !== noteId)
     return { ...memory, notes, updatedAt: Date.now() }
   })
+}
+
+/** 快速切换单条笔记的来源标签（auto / manual / summary），方便把旧笔记切回「模型整理」或升为「手写」 */
+export const setMemoryNoteSource = (
+  sessionId: string,
+  noteId: string,
+  source: MemoryNote['source']
+) => {
+  updateMemory(sessionId, (memory) => ({
+    ...memory,
+    notes: memory.notes.map((note) => (note.id === noteId ? { ...note, source } : note)),
+    updatedAt: Date.now(),
+  }))
 }
 
 export const removeMemoryNote = (sessionId: string, noteId: string) => {
@@ -2787,8 +2821,8 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
         )
       }
     }
-    // 这一轮的真实花费会体现在余额里，顺手刷新一下（同一分钟内复用结果）
-    void import('../balance.js').then((module) => module.refreshBalanceIfStale())
+    // 这一轮的真实花费会延迟入账，回复结束后等 3.5 秒强刷一次余额（连续对话防抖）
+    void import('../balance.js').then((module) => module.schedulePostReplyBalanceRefresh())
     void maybeAutoCompactMemory(sessionId)
   }
 }

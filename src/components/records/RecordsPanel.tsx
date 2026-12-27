@@ -36,6 +36,7 @@ const RecordItem = ({ sessionId, record }: { sessionId: string; record: SessionR
   const t = useTranslate()
   const locale = useSettings((state) => state.locale)
   const [open, setOpen] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const [title, setTitle] = useState(record.title)
   const [text, setText] = useState(record.text)
 
@@ -82,12 +83,34 @@ const RecordItem = ({ sessionId, record }: { sessionId: string; record: SessionR
         />
         <span className={styles.time}>{formatTime(record.createdAt, locale)}</span>
         <span onClick={(event) => event.stopPropagation()}>
-          <IconButton
-            size="xs"
-            tooltip={t('recordsDelete')}
-            icon={<IconTrashOutline16 />}
-            onClick={() => deleteSessionRecord(sessionId, record.id)}
-          />
+          {confirmDelete ? (
+            <span className={styles.confirmActions}>
+              <button
+                type="button"
+                className={styles.confirmDanger}
+                onClick={() => {
+                  setConfirmDelete(false)
+                  deleteSessionRecord(sessionId, record.id)
+                }}
+              >
+                {t('confirmDelete')}
+              </button>
+              <button
+                type="button"
+                className={styles.confirmCancel}
+                onClick={() => setConfirmDelete(false)}
+              >
+                {t('cancel')}
+              </button>
+            </span>
+          ) : (
+            <IconButton
+              size="xs"
+              tooltip={t('recordsDelete')}
+              icon={<IconTrashOutline16 />}
+              onClick={() => setConfirmDelete(true)}
+            />
+          )}
         </span>
       </div>
       {open ? (

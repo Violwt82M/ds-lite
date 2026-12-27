@@ -285,18 +285,20 @@
   background-color: transparent;
 }
 
-/* 有背景图时和正文一样用通透玻璃，避免编辑态突然变成一块实心纸 */
+/* 有背景图时使用稍高不透明度的半透纯色底板：避免 iOS WebKit 在可滚动 textarea 上叠加 backdrop-filter 导致文字闪烁消失 */
 :global(body[data-wallpaper]:not([data-wallpaper='none'])) .editor {
-  border-color: rgba(255, 255, 255, 0.24);
-  background-color: rgba(255, 255, 255, var(--ds-bubble-alpha, 0.45));
-  -webkit-backdrop-filter: blur(var(--ds-bubble-blur, 6px)) saturate(135%);
-  backdrop-filter: blur(var(--ds-bubble-blur, 6px)) saturate(135%);
+  border-color: rgba(255, 255, 255, 0.36);
+  background-color: rgba(255, 255, 255, 0.88);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
 }
 
 :global(body[data-wallpaper]:not([data-wallpaper='none']).dark) .editor {
-  border-color: rgba(255, 255, 255, 0.14);
-  background-color: rgba(18, 22, 30, var(--ds-bubble-alpha, 0.45));
+  border-color: rgba(255, 255, 255, 0.2);
+  background-color: rgba(18, 22, 30, 0.88);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.32);
 }
 

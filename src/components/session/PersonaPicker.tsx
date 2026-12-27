@@ -39,6 +39,8 @@ const PersonaPicker = ({
     <Modal
       title={t('chatPersonaTitle')}
       className={styles.dialog}
+      mainClassName={styles.body}
+      scrollable
       closable
       onClose={onClose}
       footer={

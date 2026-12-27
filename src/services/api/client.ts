@@ -33,17 +33,23 @@ export type ApiErrorKind =
   | 'protocol'
 
 export class ApiError extends Error {
+  readonly kind: ApiErrorKind
+  readonly status?: number
+  /** 出错的请求地址：排查「405 / 打到了别的服务」时靠它定位 */
+  readonly url?: string
   readonly localMessage?: TranslationMessage
 
   constructor(
-    readonly kind: ApiErrorKind,
+    kind: ApiErrorKind,
     message: string | TranslationMessage,
-    readonly status?: number,
-    /** 出错的请求地址：排查「405 / 打到了别的服务」时靠它定位 */
-    readonly url?: string
+    status?: number,
+    url?: string
   ) {
     super(typeof message === 'string' ? message : translate(message.key, message.params))
     this.name = 'ApiError'
+    this.kind = kind
+    this.status = status
+    this.url = url
     this.localMessage = typeof message === 'string' ? undefined : message
   }
 }
@@ -126,7 +132,7 @@ const openAiHeaders = (apiKey: string) => ({
  * 只映射纯文本：附件、工具、标题、审查在 OpenAI 通道都不支持（见 protocol.ts 的说明），
  * 这些字段在这里直接丢弃，不要假装发过去。
  */
-const openAiBody = (body: CreateMessageRequest) => {
+export const openAiBody = (body: CreateMessageRequest) => {
   const messages: { role: string; content: string }[] = []
   if (body.system?.trim()) {
     messages.push({ role: 'system', content: body.system })
@@ -144,7 +150,12 @@ const openAiBody = (body: CreateMessageRequest) => {
     }
     messages.push({ role: message.role === 'latest_reminder' ? 'user' : message.role, content: text })
   }
-  return { model: getCustomModel(), messages, stream: true }
+  return {
+    model: getCustomModel(),
+    messages,
+    stream: true,
+    ...(body.temperature !== undefined ? { temperature: body.temperature } : {}),
+  }
 }
 
 /** 用 GET /models 校验 API Key（不产生费用）；两种协议各自的路由 */
@@ -161,7 +172,7 @@ type OpenAiChunk = {
   id?: string
   model?: string
   choices?: {
-    delta?: { content?: string | null }
+    delta?: { content?: string | null; reasoning_content?: string | null }
     finish_reason?: string | null
   }[]
   usage?: {
@@ -187,10 +198,10 @@ const mapFinishReason = (reason: string | null | undefined): StopReason => {
 
 /**
  * OpenAI 的 SSE → 内部 MessageStreamEvent。
- * 契约（parseEvent / reply.applyEvent 要求）：先 message_start，再 text 块的 start/delta/stop，
+ * 契约（parseEvent / reply.applyEvent 要求）：先 message_start，再 thinking / text 块的 start/delta/stop，
  * 最后 message_delta + message_stop；否则上层会当成「断流」。
  */
-async function* streamOpenAi(
+export async function* streamOpenAi(
   apiKey: string,
   body: CreateMessageRequest,
   signal: AbortSignal
@@ -207,7 +218,10 @@ async function* streamOpenAi(
     throw await readErrorResponse(response, 'protocol', '', url)
   }
   let started = false
+  let thinkingUsed = false
+  let thinkingOpen = false
   let textOpen = false
+  let textIndex = 0
   let stopReason: StopReason = 'end_turn'
   let usage: MessageUsage | undefined
   for await (const { data } of readServerSentEvents(response.body, signal)) {
@@ -239,13 +253,32 @@ async function* streamOpenAi(
       }
     }
     const choice = chunk.choices?.[0]
+    const reasoning =
+      typeof choice?.delta?.reasoning_content === 'string' ? choice.delta.reasoning_content : ''
+    if (reasoning !== '') {
+      if (!thinkingOpen) {
+        thinkingUsed = true
+        thinkingOpen = true
+        yield {
+          type: 'content_block_start',
+          index: 0,
+          content_block: { type: 'thinking', thinking: '', signature: '' },
+        }
+      }
+      yield { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: reasoning } }
+    }
     const text = typeof choice?.delta?.content === 'string' ? choice.delta.content : ''
     if (text !== '') {
+      if (thinkingOpen) {
+        thinkingOpen = false
+        yield { type: 'content_block_stop', index: 0 }
+      }
       if (!textOpen) {
         textOpen = true
-        yield { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }
+        textIndex = thinkingUsed ? 1 : 0
+        yield { type: 'content_block_start', index: textIndex, content_block: { type: 'text', text: '' } }
       }
-      yield { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } }
+      yield { type: 'content_block_delta', index: textIndex, delta: { type: 'text_delta', text } }
     }
     if (choice?.finish_reason) {
       stopReason = mapFinishReason(choice.finish_reason)
@@ -255,8 +288,11 @@ async function* streamOpenAi(
   if (!started) {
     yield { type: 'message_start', message: { id: `openai-${Date.now()}`, model: getCustomModel() } }
   }
-  if (textOpen) {
+  if (thinkingOpen) {
     yield { type: 'content_block_stop', index: 0 }
+  }
+  if (textOpen) {
+    yield { type: 'content_block_stop', index: textIndex }
   }
   yield { type: 'message_delta', delta: { stop_reason: stopReason, stop_sequence: null }, ...(usage ? { usage } : {}) }
   yield { type: 'message_stop' }

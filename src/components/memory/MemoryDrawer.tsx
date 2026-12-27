@@ -1,3 +1,4 @@
+import clsx from 'clsx'
 import { useMemo, useState } from 'react'
 import { useTranslate } from '../../i18n/index.js'
 import {
@@ -14,7 +15,7 @@ import {
   setMemoryInstruction,
   useChatStore,
 } from '../../services/chat/store.js'
-import type { Session } from '../../services/chat/types.js'
+import type { MemoryNote, Session } from '../../services/chat/types.js'
 import { openSettings } from '../settings/settingsDialogState.js'
 import {
   formatCharCount,
@@ -79,10 +80,16 @@ const MemoryPanel = ({ session }: { session: Session }) => {
     }
     return { totalInput, cacheRead, output }
   }, [session.messages])
-  const [editing, setEditing] = useState<{ id: string; text: string } | null>(null)
+  const [editing, setEditing] = useState<{
+    id: string
+    text: string
+    source: MemoryNote['source']
+  } | null>(null)
   const [editingAttachment, setEditingAttachment] = useState<{ id: string; summary: string } | null>(
     null
   )
+  const [confirmDeleteNoteId, setConfirmDeleteNoteId] = useState<string | null>(null)
+  const [confirmDeleteAttachmentId, setConfirmDeleteAttachmentId] = useState<string | null>(null)
   const [expandedAttachments, setExpandedAttachments] = useState<Record<string, boolean>>({})
   const [instruction, setInstruction] = useState(session.memory?.instruction ?? '')
   const [summaryInstruction, setSummaryInstruction] = useState('')
@@ -446,7 +453,8 @@ const MemoryPanel = ({ session }: { session: Session }) => {
             variant="outlined"
             onClick={() => {
               const id = addMemoryNote(session.id)
-              setEditing({ id, text: '' })
+              setConfirmDeleteNoteId(null)
+              setEditing({ id, text: '', source: 'manual' })
             }}
           >
             {t('memoryAdd')}
@@ -459,13 +467,44 @@ const MemoryPanel = ({ session }: { session: Session }) => {
             {notes.map((note) =>
               editing?.id === note.id ? (
                 <div key={note.id} className={styles.noteEdit}>
+                  <div className={styles.sourceSwitch} role="group" aria-label={t('memorySourceLabel')}>
+                    {(
+                      [
+                        ['auto', 'memorySourceAuto'],
+                        ['manual', 'memorySourceManual'],
+                        ['summary', 'memorySourceSummary'],
+                      ] as const
+                    ).map(([value, key]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        className={clsx(
+                          styles.sourceChip,
+                          editing.source === value && styles.sourceChipActive,
+                          editing.source === value && value === 'manual' && styles.sourceChipManual
+                        )}
+                        onClick={() => setEditing({ ...editing, source: value })}
+                      >
+                        {t(key)}
+                      </button>
+                    ))}
+                  </div>
+                  <div className={styles.hint}>
+                    {t(
+                      editing.source === 'auto'
+                        ? 'memorySourceAutoHint'
+                        : editing.source === 'manual'
+                          ? 'memorySourceManualHint'
+                          : 'memorySourceSummaryHint'
+                    )}
+                  </div>
                   <textarea
                     className={styles.textarea}
                     value={editing.text}
                     rows={12}
                     autoFocus
                     placeholder={t('memoryNotePlaceholder')}
-                    onChange={(event) => setEditing({ id: note.id, text: event.target.value })}
+                    onChange={(event) => setEditing({ ...editing, text: event.target.value })}
                   />
                   <div className={styles.noteActions}>
                     <Button size="s" variant="outlined" onClick={onCancelEdit}>
@@ -474,7 +513,7 @@ const MemoryPanel = ({ session }: { session: Session }) => {
                     <Button
                       size="s"
                       onClick={() => {
-                        saveMemoryNote(session.id, note.id, editing.text)
+                        saveMemoryNote(session.id, note.id, editing.text, editing.source)
                         setEditing(null)
                       }}
                     >
@@ -506,31 +545,69 @@ const MemoryPanel = ({ session }: { session: Session }) => {
                     </button>
                   ) : null}
                   <div className={styles.noteMeta}>
-                    <span className={styles.noteSource}>
-                      {t(
-                    note.source === 'auto'
-                      ? 'memorySourceAuto'
-                      : note.source === 'summary'
-                        ? 'memorySourceSummary'
-                        : 'memorySourceManual'
-                  )}
-                    </span>
-                    <button
-                      type="button"
-                      className={styles.iconButton}
-                      aria-label={t('memoryEdit')}
-                      onClick={() => setEditing({ id: note.id, text: note.text })}
-                    >
-                      <IconEditOutline16 />
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.iconButton}
-                      aria-label={t('delete')}
-                      onClick={() => removeMemoryNote(session.id, note.id)}
-                    >
-                      <IconTrashOutline16 />
-                    </button>
+                    {confirmDeleteNoteId === note.id ? (
+                      <div className={styles.inlineConfirm}>
+                        <button
+                          type="button"
+                          className={styles.inlineConfirmDanger}
+                          onClick={() => {
+                            setConfirmDeleteNoteId(null)
+                            removeMemoryNote(session.id, note.id)
+                          }}
+                        >
+                          {t('confirmDelete')}
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.inlineConfirmCancel}
+                          onClick={() => setConfirmDeleteNoteId(null)}
+                        >
+                          {t('cancel')}
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className={clsx(
+                            styles.noteSourceButton,
+                            note.source === 'manual' && styles.noteSourceManual
+                          )}
+                          title={t('memorySourceSwitchHint')}
+                          onClick={() => {
+                            setConfirmDeleteNoteId(null)
+                            setEditing({ id: note.id, text: note.text, source: note.source })
+                          }}
+                        >
+                          {t(
+                            note.source === 'auto'
+                              ? 'memorySourceAuto'
+                              : note.source === 'summary'
+                                ? 'memorySourceSummary'
+                                : 'memorySourceManual'
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.iconButton}
+                          aria-label={t('memoryEdit')}
+                          onClick={() => {
+                            setConfirmDeleteNoteId(null)
+                            setEditing({ id: note.id, text: note.text, source: note.source })
+                          }}
+                        >
+                          <IconEditOutline16 />
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.iconButton}
+                          aria-label={t('delete')}
+                          onClick={() => setConfirmDeleteNoteId(note.id)}
+                        >
+                          <IconTrashOutline16 />
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
               )
@@ -613,27 +690,52 @@ const MemoryPanel = ({ session }: { session: Session }) => {
                     ) : null}
                   </div>
                   <div className={styles.noteMeta}>
-                    <button
-                      type="button"
-                      className={styles.iconButton}
-                      aria-label={t('memoryEdit')}
-                      onClick={() => setEditingAttachment({ id: item.id, summary: item.summary })}
-                    >
-                      <IconEditOutline16 />
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.iconButton}
-                      aria-label={t('delete')}
-                      onClick={() => {
-                        removeAttachmentMemory(session.id, item.id)
-                        if (editingAttachment?.id === item.id) {
-                          setEditingAttachment(null)
-                        }
-                      }}
-                    >
-                      <IconTrashOutline16 />
-                    </button>
+                    {confirmDeleteAttachmentId === item.id ? (
+                      <div className={styles.inlineConfirm}>
+                        <button
+                          type="button"
+                          className={styles.inlineConfirmDanger}
+                          onClick={() => {
+                            setConfirmDeleteAttachmentId(null)
+                            removeAttachmentMemory(session.id, item.id)
+                            if (editingAttachment?.id === item.id) {
+                              setEditingAttachment(null)
+                            }
+                          }}
+                        >
+                          {t('confirmDelete')}
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.inlineConfirmCancel}
+                          onClick={() => setConfirmDeleteAttachmentId(null)}
+                        >
+                          {t('cancel')}
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className={styles.iconButton}
+                          aria-label={t('memoryEdit')}
+                          onClick={() => {
+                            setConfirmDeleteAttachmentId(null)
+                            setEditingAttachment({ id: item.id, summary: item.summary })
+                          }}
+                        >
+                          <IconEditOutline16 />
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.iconButton}
+                          aria-label={t('delete')}
+                          onClick={() => setConfirmDeleteAttachmentId(item.id)}
+                        >
+                          <IconTrashOutline16 />
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
               )

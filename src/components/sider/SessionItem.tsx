@@ -11,6 +11,7 @@ import {
 } from '../base/icons.js'
 import {
   duplicateSession,
+  flushPendingSaves,
   pinSession,
   renameSession,
   selectSession,
@@ -138,7 +139,10 @@ export const SessionItem = memo(function SessionItem({
               key: 'sessionWallpaper',
               label: hasSessionBg ? '更换会话聊天背景' : '设置会话聊天背景',
               icon: <IconEditOutline16 />,
-              onSelect: () => bgInputRef.current?.click(),
+              onSelect: () => {
+                void flushPendingSaves()
+                bgInputRef.current?.click()
+              },
             },
             ...(hasSessionBg
               ? [

@@ -41,16 +41,20 @@ const parseFile = async (file: File): Promise<ParseResult> => {
 const Row = ({
   label,
   description,
+  descriptionClassName,
   action,
 }: {
   label: string
-  description?: string
+  description?: React.ReactNode
+  descriptionClassName?: string
   action: React.ReactNode
 }) => (
   <div className={clsx(settingsStyles.cell, settingsStyles.row)}>
     <div className={settingsStyles.text}>
       <div className={settingsStyles.label}>{label}</div>
-      {description ? <div className={settingsStyles.description}>{description}</div> : null}
+      {description ? (
+        <div className={clsx(settingsStyles.description, descriptionClassName)}>{description}</div>
+      ) : null}
     </div>
     {action}
   </div>
@@ -67,6 +71,7 @@ export const PersonaSetting = () => {
   } | null>(null)
   /** AI 写角色卡弹窗（0.9.36）：生成完把草稿交给编辑器，不直接入库 */
   const [generateOpen, setGenerateOpen] = useState(false)
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const enabled = usePersona((state) => state.enabled)
   const userName = usePersona((state) => state.userName)
   const cards = usePersona((state) => state.cards)
@@ -123,16 +128,16 @@ export const PersonaSetting = () => {
         description={
           thinking ? t('settingsPersonalityTempThinkingHint') : t('settingsPersonalityTempHint')
         }
+        descriptionClassName={thinking ? styles.thinkingTempHint : undefined}
         action={
           <div className={settingsStyles.rangeWrap}>
             <input
-              className={clsx(settingsStyles.range, thinking && styles.rangeDisabled)}
+              className={settingsStyles.range}
               type="range"
               min={0}
               max={100}
               step={1}
               value={personalityTemperature}
-              disabled={thinking}
               aria-label={t('settingsPersonalityTemp')}
               onChange={(event) => setPersonalityTemperature(Number(event.currentTarget.value))}
             />
@@ -200,7 +205,10 @@ export const PersonaSetting = () => {
               <button
                 type="button"
                 className={styles.select}
-                onClick={() => setActivePersona(entry.id)}
+                onClick={() => {
+                  setConfirmDeleteId(null)
+                  setActivePersona(entry.id)
+                }}
               >
                 {entry.avatar ? (
                   <img className={styles.avatar} src={entry.avatar} alt="" />
@@ -211,20 +219,43 @@ export const PersonaSetting = () => {
                 {entry.builtin ? <span className={styles.tag}>{t('personaBuiltinBadge')}</span> : null}
                 {entry.id === activeId ? <span className={styles.tag}>{t('personaInUse')}</span> : null}
               </button>
-              {entry.builtin ? null : (
+              {entry.builtin ? null : confirmDeleteId === entry.id ? (
+                <div className={styles.confirmActions}>
+                  <button
+                    type="button"
+                    className={styles.confirmDanger}
+                    onClick={() => {
+                      setConfirmDeleteId(null)
+                      removePersonaCard(entry.id)
+                    }}
+                  >
+                    {t('confirmDelete')}
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.confirmCancel}
+                    onClick={() => setConfirmDeleteId(null)}
+                  >
+                    {t('cancel')}
+                  </button>
+                </div>
+              ) : (
                 <>
                   <button
                     type="button"
                     className={styles.editButton}
                     aria-label={t('personaEdit')}
-                    onClick={() => setEditor({ id: entry.id, initial: entry.card, avatar: entry.avatar })}
+                    onClick={() => {
+                      setConfirmDeleteId(null)
+                      setEditor({ id: entry.id, initial: entry.card, avatar: entry.avatar })
+                    }}
                   >
                     <IconEditOutline16 />
                   </button>
                   <button
                     type="button"
                     className={styles.remove}
-                    onClick={() => removePersonaCard(entry.id)}
+                    onClick={() => setConfirmDeleteId(entry.id)}
                   >
                     {t('personaDelete')}
                   </button>

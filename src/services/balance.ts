@@ -27,6 +27,14 @@ export const useBalance = create<BalanceState>(() => ({
 }))
 
 let inflight: Promise<void> | null = null
+let postReplyTimer: ReturnType<typeof setTimeout> | null = null
+
+const cancelPostReplyTimer = () => {
+  if (postReplyTimer !== null) {
+    clearTimeout(postReplyTimer)
+    postReplyTimer = null
+  }
+}
 
 /** 查询余额；并发调用复用同一次请求 */
 export const refreshBalance = async (): Promise<void> => {
@@ -59,7 +67,7 @@ export const refreshBalance = async (): Promise<void> => {
   return inflight
 }
 
-/** 距上次查询超过这个时间才自动重查（切回应用、发完一条回复时用） */
+/** 距上次查询超过这个时间才自动重查（切回应用时用） */
 const STALE_MS = 60_000
 
 export const refreshBalanceIfStale = async (): Promise<void> => {
@@ -70,7 +78,23 @@ export const refreshBalanceIfStale = async (): Promise<void> => {
   await refreshBalance()
 }
 
-/** 清除缓存（换 Key 时调用，避免显示上一个账号的余额） */
+/**
+ * 回复结束后延迟强刷余额（绕过 STALE_MS 冷却，等服务端账单入账）。
+ * 连续多轮回复会防抖，仅保留最后一次定时。
+ */
+export const schedulePostReplyBalanceRefresh = (
+  delayMs = 3500,
+  runner: () => Promise<void> = refreshBalance
+): void => {
+  cancelPostReplyTimer()
+  postReplyTimer = setTimeout(() => {
+    postReplyTimer = null
+    void Promise.resolve(runner()).catch(() => {})
+  }, delayMs)
+}
+
+/** 清除缓存（换 Key 时调用，避免显示上一个账号的余额），并取消挂起的延迟刷新 */
 export const clearBalance = () => {
+  cancelPostReplyTimer()
   useBalance.setState({ infos: [], available: true, updatedAt: 0, error: null, loading: false })
 }

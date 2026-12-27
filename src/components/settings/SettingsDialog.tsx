@@ -28,7 +28,7 @@ import {
 } from '../../services/chat/backup.js'
 import type { ImportSessionOption } from '../../services/chat/history/importIndex.js'
 import { consumeSharedArchive, useSharedArchive } from '../../services/chat/history/sharedArchive.js'
-import { useChatStore } from '../../services/chat/store.js'
+import { flushPendingSaves, useChatStore } from '../../services/chat/store.js'
 import { useTransfer } from '../../services/chat/transfer.js'
 import {
   DOCUMENT_BUDGET_MAX,
@@ -618,7 +618,14 @@ const WallpaperSetting = () => {
               ]}
               onChange={(value) => setWallpaper(value as WallpaperPreset)}
             />
-            <Button size="m" variant="outlined" onClick={() => inputRef.current?.click()}>
+            <Button
+              size="m"
+              variant="outlined"
+              onClick={() => {
+                void flushPendingSaves()
+                inputRef.current?.click()
+              }}
+            >
               {t('wallpaperCustom')}
             </Button>
             <input

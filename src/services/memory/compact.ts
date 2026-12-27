@@ -906,8 +906,8 @@ export const renderMemorySection = (memory: SessionMemory | undefined, locale: L
   let used = 0
   if (manual.length > 0) {
     const userHead = zh
-      ? '【用户设定】以下是用户亲手写下的长期设定与要求（人物、称呼、世界观、偏好等），在整个对话中都要遵守；与最近几轮原文冲突时，以用户在原文里的最新说法为准。'
-      : '[User notes] Long-term settings and requirements written by the user (characters, names, world, preferences, etc.). Follow them throughout the conversation; if the user says otherwise in recent messages, the latest statement wins.'
+      ? '【用户设定】以下是用户亲手写下的长期设定与要求（人物、称呼、世界观、偏好等），在整个对话中都要遵守；与角色卡初始设定冲突时，以这里的用户设定为准；与最近几轮对话原文冲突时，以用户在原文里的最新说法为准。'
+      : '[User notes] Long-term settings and requirements written by the user (characters, names, world, preferences, etc.). Follow them throughout the conversation; when they conflict with the initial character card setup, these user notes win; when they conflict with recent messages, the user\'s latest statement wins.'
     const lines = manual.map((note) =>
       noteLine(clipLines(note.text.trim(), MAX_MANUAL_NOTE_RENDER_CHARS, locale))
     )

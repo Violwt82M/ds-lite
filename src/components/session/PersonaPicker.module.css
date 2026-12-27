@@ -56,7 +56,20 @@
 }
 
 .dialog {
-  width: min(440px, calc(var(--app-vw) - 32px));
+  width: min(440px, calc(var(--app-vw, 100vw) - 32px));
+}
+
+.body {
+  max-height: min(calc(var(--app-vh, 100vh) * 58 / 100), 480px);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+@supports (height: 100dvh) {
+  .body {
+    max-height: min(calc(var(--app-dvh, 100dvh) * 58 / 100), 480px);
+  }
 }
 
 .list {

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslate } from '../../i18n/index.js'
+import { flushPendingSaves } from '../../services/chat/store.js'
 import { Button } from '../base/Button.js'
 import { Modal } from '../base/Modal.js'
 import styles from './ImageCropDialog.module.css'
@@ -37,6 +38,59 @@ const outputOf = (aspect: CropAspect, viewport: { width: number; height: number 
     : { width: longEdge, height: Math.round((longEdge * viewport.height) / viewport.width) }
 }
 
+/**
+ * 将相册选出的原图等比降采样为轻量工作图，降低 iOS WebKit 解码多份 4K 大图时的峰值内存。
+ * 返回可复用与及时回收的 objectUrl 及其尺寸。
+ */
+const decodeScaledSource = async (
+  file: File,
+  maxEdge: number
+): Promise<{ url: string; width: number; height: number; revoke: () => void }> => {
+  const rawUrl = URL.createObjectURL(file)
+  try {
+    const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const element = new Image()
+      element.onload = () => resolve(element)
+      element.onerror = () => reject(new Error('decode failed'))
+      element.src = rawUrl
+    })
+    const nw = image.naturalWidth
+    const nh = image.naturalHeight
+    const longest = Math.max(nw, nh)
+    if (longest <= maxEdge) {
+      return { url: rawUrl, width: nw, height: nh, revoke: () => URL.revokeObjectURL(rawUrl) }
+    }
+    const ratio = maxEdge / longest
+    const width = Math.max(1, Math.round(nw * ratio))
+    const height = Math.max(1, Math.round(nh * ratio))
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const ctx = canvas.getContext('2d')
+    if (!ctx) {
+      return { url: rawUrl, width: nw, height: nh, revoke: () => URL.revokeObjectURL(rawUrl) }
+    }
+    ctx.drawImage(image, 0, 0, width, height)
+    const scaledBlob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, file.type === 'image/png' ? 'image/png' : 'image/jpeg', 0.92)
+    )
+    if (!scaledBlob) {
+      return { url: rawUrl, width: nw, height: nh, revoke: () => URL.revokeObjectURL(rawUrl) }
+    }
+    const scaledUrl = URL.createObjectURL(scaledBlob)
+    URL.revokeObjectURL(rawUrl)
+    return {
+      url: scaledUrl,
+      width,
+      height,
+      revoke: () => URL.revokeObjectURL(scaledUrl),
+    }
+  } catch (error) {
+    URL.revokeObjectURL(rawUrl)
+    throw error
+  }
+}
+
 export const ImageCropDialog = ({
   file,
   aspect,
@@ -57,13 +111,41 @@ export const ImageCropDialog = ({
   const dragging = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null)
 
   useEffect(() => {
-    const next = URL.createObjectURL(file)
-    setUrl(next)
-    return () => URL.revokeObjectURL(next)
-  }, [file])
+    void flushPendingSaves()
+  }, [])
 
   useEffect(() => {
-    if (url === null) {
+    let alive = true
+    let revoke: (() => void) | null = null
+    const maxEdge = aspect === 'square' ? 1024 : 1920
+    setUrl(null)
+    setNatural(null)
+    void decodeScaledSource(file, maxEdge)
+      .then((result) => {
+        if (!alive) {
+          result.revoke()
+          return
+        }
+        revoke = result.revoke
+        setUrl(result.url)
+        setNatural({ width: result.width, height: result.height })
+      })
+      .catch(() => {
+        if (!alive) {
+          return
+        }
+        const fallback = URL.createObjectURL(file)
+        revoke = () => URL.revokeObjectURL(fallback)
+        setUrl(fallback)
+      })
+    return () => {
+      alive = false
+      revoke?.()
+    }
+  }, [file, aspect])
+
+  useEffect(() => {
+    if (url === null || natural !== null) {
       return
     }
     let alive = true
@@ -77,7 +159,7 @@ export const ImageCropDialog = ({
     return () => {
       alive = false
     }
-  }, [url])
+  }, [url, natural])
 
   // 基础缩放：让图片刚好盖满可视框，再乘用户缩放
   const base = natural === null ? 1 : Math.max(viewport.width / natural.width, viewport.height / natural.height)
